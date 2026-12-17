@@ -52,8 +52,19 @@ jobs:
             wasm-bindgen@0.2.130
             cargo-audit@0.23.0
             cargo-deny@0.22.3
-            osv-scanner@2.8.0
           fallback: none
+
+      # install-action@v2.91.3 не знает osv-scanner 2.8.0 для x86_64_linux —
+      # официальный prebuilt-бинарник с релиза + sha256 из SHA256SUMS.
+      - name: Install OSV-Scanner 2.8.0 (official release binary, sha256-pinned)
+        run: |
+          curl -sSfL -o osv-scanner \
+            https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_linux_amd64
+          echo "8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494  osv-scanner" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 osv-scanner "$HOME/.local/bin/osv-scanner"
+          rm -f osv-scanner
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: cargo fmt --all --check
         run: cargo fmt --all --check

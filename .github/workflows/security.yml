@@ -53,14 +53,26 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --no-self-update
           rustup default 1.100.1
 
-      - name: Install security tools (versions pinned, checksum-verified)
+      - name: Install security tools (cargo-audit, cargo-deny; pinned, checksum-verified)
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: |
             cargo-audit@0.23.0
             cargo-deny@0.22.3
-            osv-scanner@2.8.0
           fallback: none
+
+      # install-action@v2.91.3 не знает osv-scanner 2.8.0 для x86_64_linux
+      # («supported but version ... is not supported»), поэтому ставим
+      # официальный prebuilt-бинарник с релиза и сверяем sha256 из SHA256SUMS.
+      - name: Install OSV-Scanner 2.8.0 (official release binary, sha256-pinned)
+        run: |
+          curl -sSfL -o osv-scanner \
+            https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_linux_amd64
+          echo "8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494  osv-scanner" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 osv-scanner "$HOME/.local/bin/osv-scanner"
+          rm -f osv-scanner
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: cargo audit (RustSec advisories, warnings are errors)
         run: cargo audit --deny warnings
