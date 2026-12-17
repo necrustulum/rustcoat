@@ -1105,7 +1105,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: false });
           return;
         }
-        const dataUrl = await chrome.tabs.captureVisibleTab(sender.tab.windowId, { format: 'png' });
+        // JPEG q55: the sample is a 16x16 average, PNG encoding cost (~40 ms
+        // for a 1200x800 viewport) is wasted here; JPEG capture is several
+        // times cheaper and the data URL is ~3x smaller.
+        const dataUrl = await chrome.tabs.captureVisibleTab(sender.tab.windowId, { format: 'jpeg', quality: 55 });
         const blob = await (await fetch(dataUrl)).blob();
         const bmp = await createImageBitmap(blob);
         const dpr = Number.isFinite(msg.dpr) && msg.dpr > 0 ? msg.dpr : 1;
@@ -1123,6 +1126,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const ctx = c.getContext('2d');
         ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, N, N);
         const d = ctx.getImageData(0, 0, N, N).data;
+        try { if (bmp && bmp.close) bmp.close(); } catch (_) {}
         const av = msg.avoid || null;
         const ax0 = av ? ((av.x || 0) * dpr - sx) / sw * N : -1;
         const ay0 = av ? ((av.y || 0) * dpr - sy) / sh * N : -1;

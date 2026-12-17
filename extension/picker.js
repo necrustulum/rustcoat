@@ -513,7 +513,9 @@
     }
     const token = ++toneToken;
     if (toneTimer) clearTimeout(toneTimer);
-    toneTimer = setTimeout(() => sampleTone(el, token), 90);
+    // settle delay: a fast sweep across many thumbnails never triggers a
+    // capture; only a pointer that rests on a photo gets one sample (cached).
+    toneTimer = setTimeout(() => sampleTone(el, token), 260);
   }
 
   function retarget(el) {
