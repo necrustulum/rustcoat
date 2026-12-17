@@ -34,21 +34,25 @@ export function extractHosts(texts) {
   return hosts;
 }
 
-// Plan a delta between the previous snapshot (array of hosts) and the new
-// list texts. Returns { firstRun, addedHosts, removed, newCount, state }.
-// firstRun = true when there is no previous snapshot (baseline only).
-export function planDelta(prevHosts, texts, now, { maxAdded = DELTA_MAX_ADDED } = {}) {
+// Plan a delta against the BASELINE snapshot (the host set at the first run /
+// after an upgrade), not against the previous refresh: hosts that appeared in
+// one refresh must stay in the delta layer on later refreshes until the next
+// release ships a newer static base. Returns { firstRun, addedHosts, removed,
+// newCount, state } where state = {ts, base, added, addedTotal, removed}.
+// firstRun = true when there is no baseline yet (baseline only, no rules).
+export function planDelta(prevBase, texts, now, { maxAdded = DELTA_MAX_ADDED } = {}) {
   const newHosts = extractHosts(texts);
-  const prev = prevHosts instanceof Set ? prevHosts : new Set(Array.isArray(prevHosts) ? prevHosts : []);
+  const prev = prevBase instanceof Set ? prevBase : new Set(Array.isArray(prevBase) ? prevBase : []);
   const firstRun = prev.size === 0;
   const added = [];
   for (const h of newHosts) if (!prev.has(h)) added.push(h);
   added.sort();
   let removed = 0;
   for (const h of prev) if (!newHosts.has(h)) removed++;
-  // First run (no snapshot): establish the baseline only — every host would
-  // look "new", so nothing is added to the delta layer.
+  // First run (no baseline): establish it only — every host would look "new",
+  // so nothing is added to the delta layer.
   const addedHosts = firstRun ? [] : added.slice(0, Math.max(0, maxAdded));
+  const base = firstRun ? Array.from(newHosts).sort() : Array.from(prev).sort();
   return {
     firstRun,
     addedHosts,
@@ -56,7 +60,7 @@ export function planDelta(prevHosts, texts, now, { maxAdded = DELTA_MAX_ADDED } 
     newCount: newHosts.size,
     state: {
       ts: typeof now === 'number' ? now : 0,
-      hosts: Array.from(newHosts),
+      base,
       added: addedHosts.length,
       addedTotal: firstRun ? 0 : added.length,
       removed,

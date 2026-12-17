@@ -603,7 +603,10 @@ async function updateDeltaRules() {
     if (!texts.length) return;
     const t0 = Date.now();
     const prev = (await storageGet(DELTA_STATE_KEY))[DELTA_STATE_KEY] || null;
-    const plan = planDelta(prev && Array.isArray(prev.hosts) ? prev.hosts : [], texts, Date.now());
+    // Baseline = host set at the first run; legacy v0.7.13 state stored it as
+    // `hosts`. New hosts accumulate against this baseline across refreshes.
+    const base = prev ? (Array.isArray(prev.base) ? prev.base : Array.isArray(prev.hosts) ? prev.hosts : []) : [];
+    const plan = planDelta(base, texts, Date.now());
     if (plan.firstRun) {
       await storageSet({ [DELTA_STATE_KEY]: Object.assign({}, plan.state, { rules: 0 }) }).catch(() => {});
       await diag('delta DNR: baseline ' + plan.newCount + ' hosts (no rules yet)');

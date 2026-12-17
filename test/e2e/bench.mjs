@@ -440,7 +440,7 @@ try {
           listMeta: s.listMetaV1 || null,
           dnr: { dynamicRules: dyn, enabledRulesets: sets.length },
           dnrLive: s.dnrLiveV1 ? { count: s.dnrLiveV1.count, anomaly: !!s.dnrLiveV1.anomaly, error: s.dnrLiveV1.error || null } : null,
-          dnrDelta: s.dnrDeltaV1 ? { hosts: Array.isArray(s.dnrDeltaV1.hosts) ? s.dnrDeltaV1.hosts.length : -1, added: s.dnrDeltaV1.added || 0, rules: s.dnrDeltaV1.rules || 0, ts: s.dnrDeltaV1.ts || null } : null,
+          dnrDelta: s.dnrDeltaV1 ? { base: Array.isArray(s.dnrDeltaV1.base) ? s.dnrDeltaV1.base.length : (Array.isArray(s.dnrDeltaV1.hosts) ? s.dnrDeltaV1.hosts.length : -1), added: s.dnrDeltaV1.added || 0, rules: s.dnrDeltaV1.rules || 0, ts: s.dnrDeltaV1.ts || null } : null,
           diagBad: bad, diagTail: diag.slice(-6).map(e => new Date(e.t).toLocaleTimeString('ru-RU', { hour12: false }) + ' ' + e.m)
         });
       })()`
@@ -450,7 +450,7 @@ try {
   const lm = state.listMeta || {};
   check('storage:lists-healthy', lm.anomaly !== true && (lm.failed || 0) === 0, `lists=${lm.lists} bytes=${lm.bytes} failed=${lm.failed} anomaly=${lm.anomaly} pending=${lm.quorumPendingSince || null}`, 'WARN');
   check('storage:dnr-live', state.dnrLive && state.dnrLive.count > 0 && !state.dnrLive.anomaly, JSON.stringify(state.dnrLive), 'WARN');
-  check('storage:dnr-delta-baseline', state.dnrDelta && state.dnrDelta.hosts > 0, JSON.stringify(state.dnrDelta), 'WARN');
+  check('storage:dnr-delta-baseline', state.dnrDelta && state.dnrDelta.base > 0, JSON.stringify(state.dnrDelta), 'WARN');
   check('storage:dnr-static', state.dnr.enabledRulesets > 0 && state.dnr.dynamicRules > 0, `rulesets=${state.dnr.enabledRulesets} dynamic=${state.dnr.dynamicRules}`);
   check('diag:no-error-lines', state.diagBad.length === 0, state.diagBad.slice(0, 3).join(' | ') || 'clean');
   info('diag:tail', state.diagTail.join(' | '));
