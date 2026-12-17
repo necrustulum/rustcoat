@@ -1,0 +1,68 @@
+# cargo-deny policy (https://embarkstudios.github.io/cargo-deny/checks/cfg.html).
+# Hard supply-chain gate: CI runs `cargo deny check` and fails on any finding.
+#
+# Targets match what is actually built:
+#   - x86_64-unknown-linux-gnu  dnr-builder / host checks
+#   - x86_64-pc-windows-msvc    developer host (README)
+#   - wasm32-unknown-unknown    Oxid engine (extension/pkg/oxid_bg.wasm)
+[graph]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "wasm32-unknown-unknown",
+]
+all-features = true
+
+[advisories]
+# RustSec: vulnerabilities, unsound and notice advisories always fail in 0.22+.
+# Strictest levels for the remaining classes; nothing is ignored.
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+ignore = []
+# Fail an ignore entry (if one is ever added) when a semver-compatible fix exists.
+patched = "deny"
+
+[licenses]
+confidence-threshold = 0.93
+# Exact set required by Cargo.lock as of 0.7.22 (GPL-3.0-or-later project,
+# MPL-2.0 engine and adblock-rust). Keep in sync with dependency-review-action
+# allow-licenses in .github/workflows/security.yml.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+# A few transitive crates use the deprecated SPDX "/" separator
+# ("MIT/Apache-2.0"); list their effective license explicitly.
+exceptions = [
+    { crate = "addr", allow = ["MIT", "Apache-2.0"] },
+    { crate = "console_error_panic_hook", allow = ["MIT", "Apache-2.0"] },
+    { crate = "psl", allow = ["MIT", "Apache-2.0"] },
+    { crate = "psl-types", allow = ["MIT", "Apache-2.0"] },
+]
+
+[bans]
+# Wildcard requirements are forbidden; duplicate versions need an explicit skip.
+multiple-versions = "deny"
+wildcards = "deny"
+highlight = "all"
+# syn 2 is still required by cssparser-macros and thiserror-impl, syn 3 by icu.
+skip = [
+    { crate = "syn@2.0.119", reason = "cssparser-macros / thiserror-impl still on syn 2; syn 3 used by icu crates" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

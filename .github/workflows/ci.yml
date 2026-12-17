@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Least privilege: no workflow-level scopes; every job grants only what it uses.
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-qa:
+    name: Rust QA (fmt, clippy, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain 1.100.1 (rustup, runner-provided)
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update \
+            --component rustfmt,clippy --target wasm32-unknown-unknown
+          rustup default 1.100.1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: cargo fmt --all --check
+        run: cargo fmt --all --check
+
+      - name: cargo clippy (host, -D warnings)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: cargo clippy (wasm, -D warnings)
+        run: cargo clippy --locked --release --target wasm32-unknown-unknown -p oxid -- -D warnings
+
+      - name: cargo test --workspace
+        run: cargo test --locked --workspace
+
+  build-and-js-tests:
+    name: Build wasm/rules + JS tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Node 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Rust toolchain 1.100.1 (rustup, runner-provided)
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update \
+            --target wasm32-unknown-unknown
+          rustup default 1.100.1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install wasm-bindgen-cli (must match wasm-bindgen crate 0.2.130)
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: wasm-bindgen@0.2.130
+          fallback: none
+
+      - name: JS syntax check (node --check)
+        run: |
+          for f in extension/*.js extension/redirect/*.js tools/*.mjs test/*.mjs; do
+            node --check "$f"
+          done
+
+      # Rebuilds Oxid wasm -> extension/pkg, scriptlets_static.js, DNR rulesets,
+      # then runs validate-extension.mjs + all test/*.mjs (including smoke).
+      - name: Full build + extension tests (build.sh)
+        run: bash ./build.sh

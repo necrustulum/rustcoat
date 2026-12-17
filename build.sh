@@ -22,7 +22,7 @@ LISTS=(
 )
 
 echo "== 1/3 build wasm engine"
-cargo build --release --target wasm32-unknown-unknown -p "$WASM_CRATE"
+cargo build --locked --release --target wasm32-unknown-unknown -p "$WASM_CRATE"
 wasm-bindgen "$ENGINE_WASM" --target web --out-dir extension/pkg --out-name oxid
 wasm-bindgen "$ENGINE_WASM" --target nodejs --out-dir engine/pkg-node --out-name oxid
 
@@ -33,7 +33,7 @@ echo "== 3/4 build DNR rulesets"
 rm -rf extension/rules
 ARGS=(--out extension/rules --max-per-file 25000)
 for u in "${LISTS[@]}"; do ARGS+=(--list "$u"); done
-cargo run --release -p dnr-builder -- "${ARGS[@]}"
+cargo run --locked --release -p dnr-builder -- "${ARGS[@]}"
 
 echo "== 4/4 tests"
 node test/validate-extension.mjs

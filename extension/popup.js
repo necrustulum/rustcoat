@@ -29,6 +29,8 @@ const els = {
 let rulesTotal = null;
 let activeTab = null;
 let siteHost = '';
+let readyPoll = null;
+let readyPolls = 0;
 
 function send(msg) {
   return new Promise((resolve) => {
@@ -92,6 +94,27 @@ function isAllowed(allowlist, host) {
   return allowlist.some((h) => host === h || host.endsWith('.' + h));
 }
 
+// getState на холодном SW отвечает instant, пока движок ещё десериализуется
+// (~50-200 мс): первый рендер получает ready:false. Раньше попап больше не
+// спрашивал состояние и «Загрузка…» в шапке висела до закрытия. Опрашиваем
+// до ready (шаг 200 мс, потолок 40 попыток ≈ 8 с), не блокируя UI.
+function scheduleReadyPoll(s) {
+  if (s && s.ready) {
+    readyPolls = 0;
+    if (readyPoll) {
+      clearTimeout(readyPoll);
+      readyPoll = null;
+    }
+    return;
+  }
+  if (!s || s.error || readyPoll || readyPolls >= 40) return;
+  readyPoll = setTimeout(async () => {
+    readyPoll = null;
+    readyPolls++;
+    render(await send({ type: 'getState' }));
+  }, 200);
+}
+
 function render(s) {
   if (!s || s.error) {
     els.statusPill.className = 'pill pill-loading';
@@ -104,6 +127,7 @@ function render(s) {
   const ready = !!s.ready;
   els.statusPill.className = 'pill ' + (ready ? 'pill-ok' : 'pill-loading');
   els.statusText.textContent = ready ? t('statusReady') : t('statusLoading');
+  scheduleReadyPoll(s);
   els.netToggle.checked = !!s.networkEnabled;
   els.cosToggle.checked = !!s.cosmeticEnabled;
   els.netSub.textContent = t('netSubFmt', s.rulesets.enabled, s.rulesets.total);

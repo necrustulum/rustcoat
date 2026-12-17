@@ -288,3 +288,14 @@ build.sh                       полная пересборка + тесты
 - Списки для детерминированного прогона стенд качает сам в node (UA node не режет AdGuard CDN, а HeadlessChrome получает от `filters.adtidy.org` HTTP 403) и кладёт в `chrome.storage.local` (`listCacheV1`) до первой навигации; `--no-seed` — пусть расширение грузит списки само.
 - Проверено (запуск стенда на этом хосте, Chrome for Testing 158, seed 12 списков = 14 127 773 символов): `pogoda:ad-slots-hidden` 9/9 за ~930 мс (nav+load), `pogoda:f5-hidden` 9/9, `ya:main-home-banner-hidden` 1/1, `example.com` ок, `lists=12 failed=0 anomaly=false`, `dnr dynamic=4479 rulesets=13`, diag clean; по меткам внутри страницы после F5: документ создан на 950 мс от начала навигации, кэш-CSS вставлен через 9 мс, procedural-правила (Money-блоки) применены через 28 мс — SW уже не на критическом пути.
 - Ускорение (fast-path v2): кэш теперь по одному ключу на хост (`cosmeticCacheV1:<host>` = `{ts, selectors, procedural}`, индекс `cosmeticCacheV1:index`, лимиты 600 селекторов / 200 procedural / 150 хостов) — content script на `document_start` читает только свой хост (не парсит payload всех хостов) и применяет и CSS, и procedural-правила (`setProcedural`) без ожидания SW; первая прогонка procedural — сразу на `DOMContentLoaded` без 250-мс дебаунса. Замер bench: CSS −9 мс, скрытие Money −28 мс от старта документа (раньше ждали ответа SW после его пробуждения/десериализации).
+
+## CI/CD и релизы
+
+GitHub Actions: `.github/workflows/ci.yml` (QA), `security.yml` (gitleaks, cargo-audit, cargo-deny, OSV-Scanner, actionlint+zizmor, CodeQL, dependency-review), `release.yml` (по тегу `v*`: version-gate, все проверки, сборка `build.sh`, детерминированный ZIP, CycloneDX SBOM, `SHA256SUMS`, provenance-attestation, GitHub Release, опционально Chrome Web Store). Политика зависимостей — `deny.toml`, скрипты — `scripts/check-release-tag.sh`, `scripts/package-release.py`, `scripts/publish-cws.sh`; подробности, источники и настройка секретов — `docs/ci-cd.md`.
+
+Релиз: поднять `version` в `extension/manifest.json`, закоммитить, поставить тег ровно `v<version>` и запушить (`git tag v0.7.22 && git push origin v0.7.22`).
+
+## Попап: залипание «Загрузка…» в шапке
+
+- Причина: `getState` в `sw.js` не запускал `ensureEngine()`, а `popup.js` вызывал `getState` один раз. На холодном service worker ответ приходил с `ready:false` (движок десериализуется 50–210 мс — видно в diag-логе), и попап больше не переспрашивал состояние: «Загрузка…» висела до закрытия.
+- Фикс: обработчик `getState` стартует `ensureEngine()` в фоне (дедупликация по `enginePromise`), `popup.js` опрашивает `getState` каждые 200 мс до `ready` (не более 40 попыток) и перерисовывает шапку в «Активен» (`statusReady`).

@@ -1155,6 +1155,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'getState') {
+    // Попап, открытый после засыпания SW, приходит сюда первым: без этого
+    // вызова движок никто не строил, `ready` навсегда оставался false и в
+    // шапке висело «Загрузка…». Стартуем сборку в фоне (ensureEngine
+    // дедуплицирует по enginePromise), а попап опрашивает getState до ready.
+    void ensureEngine().catch(() => {});
     getState().then(sendResponse).catch((e) => sendResponse({ error: String(e && e.message) }));
     return true;
   }
