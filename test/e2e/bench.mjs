@@ -142,6 +142,29 @@ async function evalIn(wsUrl, expr, awaitPromise = true) {
   }
 }
 
+// CodeQL js/improper-code-sanitization: JSON.stringify не экранирует символы,
+// способные разорвать JS-строку/контекст </script> (<, >, U+2028/U+2029).
+// Экранируем результат перед подстановкой в выражение для Runtime.evaluate
+// (набор символов — из рекомендации CodeQL для этого запроса).
+const UNSAFE_CHAR_MAP = {
+  '<': '\\u003C',
+  '>': '\\u003E',
+  '/': '\\u002F',
+  '\\': '\\\\',
+  '\b': '\\b',
+  '\f': '\\f',
+  '\n': '\\n',
+  '\r': '\\r',
+  '\t': '\\t',
+  '\0': '\\0',
+  '\u2028': '\\u2028',
+  '\u2029': '\\u2029',
+};
+
+function escapeUnsafeChars(str) {
+  return String(str).replace(/[<>\b\f\n\r\t\0\u2028\u2029]/g, (x) => UNSAFE_CHAR_MAP[x]);
+}
+
 // Extension API bindings (chrome.storage, chrome.declarativeNetRequest) may
 // not be installed in the service worker global the moment its target shows
 // up; wait until they answer before evaluating against chrome.*.
@@ -355,9 +378,13 @@ try {
   // seed list cache straight into chrome.storage.local before any navigation
   if (seed && swReady) {
     const t0 = Date.now();
+    const seedPayload = JSON.stringify({
+      [SOURCES_KEY]: { ts: Date.now(), sources: seed.sources },
+      [CACHE_KEY]: { ts: Date.now(), lists: seed.lists },
+    });
     const ok = await evalIn(
       sw.webSocketDebuggerUrl,
-      `(async () => { await chrome.storage.local.set({ ${SOURCES_KEY}: { ts: Date.now(), sources: ${JSON.stringify(seed.sources)} }, ${CACHE_KEY}: { ts: Date.now(), lists: ${JSON.stringify(seed.lists)} } }); return 'seeded'; })()`
+      `(async () => { await chrome.storage.local.set(${escapeUnsafeChars(seedPayload)}); return 'seeded'; })()`
     );
     info('seed-set', `${ok} in ${Date.now() - t0}ms`);
   }
