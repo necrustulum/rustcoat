@@ -41,6 +41,7 @@ node test/lists.test.mjs
 node test/proc.test.mjs
 node test/cosmetic_cache.test.mjs
 node test/dnr_live.test.mjs
+node test/dnr_delta.test.mjs
 node test/ubo_defaults.test.mjs
 node test/scriptlets.test.mjs
 node test/scriptlets_static.test.mjs

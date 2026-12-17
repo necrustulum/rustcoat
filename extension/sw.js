@@ -10,7 +10,8 @@
 import init, { Engine, engine_version, adblock_version } from './pkg/adblock_wasm.js';
 import { cssFromSelectors, isSafeSelector } from './sanitize.js';
 import { refreshLists } from './lists.js';
-import { dynamicRulesFromLists, buildRemovedAllowRules, LIVE_ID_START, LIVE_ID_END } from './dnr_live.js';
+import { dynamicRulesFromLists, buildRemovedAllowRules, LIVE_ID_START, LIVE_ID_END, DELTA_ID_START, DELTA_ID_END } from './dnr_live.js';
+import { DELTA_STATE_KEY, planDelta, buildDeltaRules, isDeltaRuleId } from './dnr_delta.js';
 import { UBO_ASSETS_URL, pickDefaultAssets, sourcesWithExtras, canonicalizeListUrl } from './ubo_defaults.js';
 import { parseScriptletRules, selectScriptlets } from './scriptlets.js';
 import { runScriptlets } from './scriptlet_runner.js';
@@ -301,6 +302,10 @@ async function getLists() {
       console.warn('list cache write failed', e && e.message);
     }
     forceListsNext = false;
+    // Static DNR rulesets are immutable per extension release; the freshly
+    // refreshed lists are diffed against the previous snapshot and only the
+    // newly appeared hosts are added to the dynamic delta sub-range.
+    void updateDeltaRules().catch(() => {});
     await storageSet({
       [LIST_META_KEY]: {
         ts: Date.now(),
@@ -400,7 +405,19 @@ async function getLists() {
     'engine ' + mode + ' ' + engineMs + 'ms (lists ' + listsMs + 'ms, idb ' + idbMs + 'ms, ' + mode + ' ' + workMs + 'ms, scriptlets ' + parseMs + 'ms; ' +
       urls.length + ' lists, ' + joined.length + ' chars, wasm ' + wasmAdblockVersion + ')'
   );
-  if (!engineReadySent) { engineReadySent = true; void broadcastCosmeticRefresh(); }
+  if (!engineReadySent) {
+    engineReadySent = true;
+    void broadcastCosmeticRefresh();
+    // The delta DNR layer needs a baseline right after an install/upgrade,
+    // before the next list TTL refresh: establish it lazily here (one cheap
+    // storage read when the snapshot already exists).
+    void (async () => {
+      try {
+        const has = (await storageGet(DELTA_STATE_KEY))[DELTA_STATE_KEY];
+        if (!has) await updateDeltaRules();
+      } catch (_) {}
+    })();
+  }
 }
 
 async function ensureEngine() {
@@ -515,10 +532,11 @@ async function refreshDynamicRules(force = false) {
     const allowRules = buildRemovedAllowRules(removed, 500);
     const allRules = built.rules.concat(allowRules);
     const existing = await chrome.declarativeNetRequest.getDynamicRules();
-    // Delete only live-owned rules (id range), never user/$tag rules >= USER_ID_START.
+    // Delete only live-owned rules (id range), never user/$tag rules >= USER_ID_START,
+    // and keep the delta sub-range (DELTA_ID_START..DELTA_ID_END, dnr_delta.js).
     const removeRuleIds = existing
       .map((r) => r.id)
-      .filter((id) => id >= LIVE_ID_START && id <= LIVE_ID_END);
+      .filter((id) => id >= LIVE_ID_START && id <= LIVE_ID_END && !isDeltaRuleId(id));
     await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds });
     for (let i = 0; i < allRules.length; i += DNR_LIVE_CHUNK) {
       await chrome.declarativeNetRequest.updateDynamicRules({
@@ -569,6 +587,45 @@ async function refreshDynamicRules(force = false) {
   };
   await storageSet({ [DNR_LIVE_KEY]: meta });
   return { ok: true, meta };
+}
+
+// --- delta DNR layer (dnr_delta.js): fresh list hosts -> dynamic rules ------
+// Static rulesets are immutable for an installed extension; a daily list
+// refresh diffs the convertable host rules against the previous snapshot and
+// adds the new hosts as dynamic block rules in DELTA_ID_START..DELTA_ID_END.
+let deltaRunning = false;
+async function updateDeltaRules() {
+  if (deltaRunning) return;
+  deltaRunning = true;
+  try {
+    const cache = await listCacheGet();
+    const texts = Object.values(cache.lists || {}).filter((t) => typeof t === 'string' && t);
+    if (!texts.length) return;
+    const t0 = Date.now();
+    const prev = (await storageGet(DELTA_STATE_KEY))[DELTA_STATE_KEY] || null;
+    const plan = planDelta(prev && Array.isArray(prev.hosts) ? prev.hosts : [], texts, Date.now());
+    if (plan.firstRun) {
+      await storageSet({ [DELTA_STATE_KEY]: Object.assign({}, plan.state, { rules: 0 }) }).catch(() => {});
+      await diag('delta DNR: baseline ' + plan.newCount + ' hosts (no rules yet)');
+      return;
+    }
+    const rules = buildDeltaRules(plan.addedHosts);
+    const existing = await chrome.declarativeNetRequest.getDynamicRules();
+    const removeRuleIds = existing.map((r) => r.id).filter(isDeltaRuleId);
+    await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds });
+    for (let i = 0; i < rules.length; i += DNR_LIVE_CHUNK) {
+      await chrome.declarativeNetRequest.updateDynamicRules({ addRules: rules.slice(i, i + DNR_LIVE_CHUNK) });
+    }
+    await storageSet({ [DELTA_STATE_KEY]: Object.assign({}, plan.state, { rules: rules.length }) }).catch(() => {});
+    await diag(
+      'delta DNR: +' + plan.addedHosts.length + ' hosts -> ' + rules.length + ' rules in ' + (Date.now() - t0) + 'ms' +
+        ' (removed from lists: ' + plan.removed + ', total hosts ' + plan.newCount + ')'
+    );
+  } catch (e) {
+    await diag('delta DNR error: ' + String((e && e.message) || e)).catch(() => {});
+  } finally {
+    deltaRunning = false;
+  }
 }
 
 // --- level-4 signed manifest (dormant until a hosted manifest exists) -------

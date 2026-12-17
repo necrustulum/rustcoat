@@ -26,6 +26,13 @@ export const LIVE_ID_END = 29999;
 // left the live lists use the upper sub-range (both are re-created on refresh).
 export const LIVE_ALLOW_ID_START = 28000;
 export const LIVE_ALLOW_ID_END = LIVE_ID_END;
+// Delta layer (dnr_delta.js): hosts that appeared in the lists after the
+// current static rulesets were built. Sub-range of the live range; the live
+// refresh removes only ids 1..DELTA_ID_START-1 and LIVE_ALLOW_ID_START..END,
+// so delta rules survive the 6h live refresh.
+export const DELTA_ID_START = 22000;
+export const DELTA_ID_END = 27999;
+export const LIVE_BLOCK_ID_END = DELTA_ID_START - 1;
 export const USER_ID_START = 30000;
 
 const HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
@@ -180,7 +187,7 @@ function pushRule(rules, r, types, action, priority) {
 }
 
 export function dynamicRulesFromLists(texts, cap = DEFAULT_CAP) {
-  const limit = Math.max(0, Math.min(Number.isFinite(cap) ? cap : DEFAULT_CAP, MAX_DYNAMIC_RULES, LIVE_ALLOW_ID_START - 1));
+  const limit = Math.max(0, Math.min(Number.isFinite(cap) ? cap : DEFAULT_CAP, MAX_DYNAMIC_RULES, LIVE_BLOCK_ID_END));
   const seen = new Set();
   const rules = [];
   let skipped = 0;
