@@ -530,3 +530,111 @@ body {
 .warn-text {
   flex: 1;
 }
+
+/* --- «Скрытые элементы» (picker rules: perm + temp, delete) + license ----- */
+.section-note {
+  margin-left: 6px;
+  font-weight: 500;
+  color: var(--fg-muted);
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: 11px;
+}
+.rules-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0;
+}
+.rules-empty {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--fg-muted);
+  padding: 6px 4px;
+}
+.rule-host {
+  padding: 6px 4px 2px;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  color: var(--fg-muted);
+  text-transform: lowercase;
+}
+.rule-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 4px;
+  border-radius: 8px;
+  transition: background 120ms var(--ease);
+}
+.rule-row:hover {
+  background: var(--hover);
+}
+.rule-sel {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--fg);
+}
+.rule-badge {
+  flex: none;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--control);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.rule-badge.temp {
+  background: rgba(206, 0, 86, 0.1);
+  color: #a30045;
+}
+@media (prefers-color-scheme: dark) {
+  .rule-badge.temp {
+    background: rgba(255, 55, 95, 0.18);
+    color: #ff8fa5;
+  }
+}
+.rule-del {
+  flex: none;
+  appearance: none;
+  border: 0;
+  cursor: pointer;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  transition: background 120ms var(--ease), color 120ms var(--ease), transform 110ms var(--ease);
+}
+.rule-del:hover {
+  background: rgba(215, 0, 21, 0.1);
+  color: var(--danger);
+}
+.rule-del:active {
+  transform: scale(0.9);
+}
+.rule-del:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.license {
+  margin: 2px 16px 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--divider);
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--fg-muted);
+  text-align: center;
+  letter-spacing: 0.01em;
+}

@@ -10,6 +10,8 @@ const els = {
   siteToggle: document.getElementById('siteToggle'),
   siteSub: document.getElementById('siteSub'),
   pickBtn: document.getElementById('pickBtn'),
+  rulesBox: document.getElementById('rulesBox'),
+  rulesCount: document.getElementById('rulesCount'),
   statRules: document.getElementById('statRules'),
   listBox: document.getElementById('listBox'),
   statBlocked: document.getElementById('statBlocked'),
@@ -210,6 +212,74 @@ els.confirmBtn.addEventListener('click', async () => {
   els.confirmBtn.disabled = false;
 });
 
+// --- «Скрытые элементы»: picker rules (perm + temp) with delete -----------
+function fmtRemaining(until) {
+  const m = Math.round(Math.max(0, until - Date.now()) / 60000);
+  if (m < 1) return 'меньше минуты';
+  if (m < 60) return m + ' мин';
+  const h = Math.floor(m / 60);
+  const mm = m % 60;
+  return mm ? h + ' ч ' + mm + ' мин' : h + ' ч';
+}
+
+function renderUserRules(resp) {
+  if (!els.rulesBox) return;
+  const hosts = resp && Array.isArray(resp.hosts) ? resp.hosts : [];
+  const total = (resp && resp.total) || 0;
+  if (els.rulesCount) els.rulesCount.textContent = total ? '· ' + total : '';
+  els.rulesBox.textContent = '';
+  if (!hosts.length) {
+    const empty = document.createElement('div');
+    empty.className = 'rules-empty';
+    empty.textContent = 'Пока нет скрытых элементов — выберите элемент на странице';
+    els.rulesBox.appendChild(empty);
+    return;
+  }
+  for (const group of hosts) {
+    const head = document.createElement('div');
+    head.className = 'rule-host';
+    head.textContent = group.host;
+    els.rulesBox.appendChild(head);
+    for (const rule of group.rules) {
+      const row = document.createElement('div');
+      row.className = 'rule-row';
+      const sel = document.createElement('span');
+      sel.className = 'rule-sel';
+      sel.textContent = rule.selector;
+      sel.title = rule.selector;
+      const badge = document.createElement('span');
+      badge.className = 'rule-badge' + (rule.kind === 'temp' ? ' temp' : '');
+      badge.textContent = rule.kind === 'temp' ? 'временно · ' + fmtRemaining(rule.until) : 'всегда';
+      const del = document.createElement('button');
+      del.className = 'rule-del';
+      del.type = 'button';
+      del.title = 'Удалить правило';
+      del.setAttribute('aria-label', 'Удалить правило');
+      del.dataset.host = group.host;
+      del.dataset.selector = rule.selector;
+      del.dataset.kind = rule.kind;
+      del.textContent = '✕';
+      row.append(sel, badge, del);
+      els.rulesBox.appendChild(row);
+    }
+  }
+}
+
+async function loadUserRules() {
+  renderUserRules(await send({ type: 'userRulesAll' }));
+}
+
+if (els.rulesBox) {
+  els.rulesBox.addEventListener('click', async (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest('button.rule-del') : null;
+    if (!btn) return;
+    e.preventDefault();
+    btn.disabled = true;
+    await send({ type: 'userRulesDelete', host: btn.dataset.host, selector: btn.dataset.selector, kind: btn.dataset.kind });
+    await loadUserRules();
+  });
+}
+
 // (Removed pointer-driven lens sheen: per-pointermove CSS var updates forced a
 // style invalidation on every move and a repaint of the radial gradient.)
 
@@ -217,4 +287,5 @@ void (async () => {
   await loadTab();
   await loadStats();
   await refresh();
+  await loadUserRules();
 })();

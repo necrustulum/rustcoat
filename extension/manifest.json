@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Adblock Rust (adblock-rust)",
-  "version": "0.7.13",
+  "version": "0.7.14",
   "description": "MV3 ad blocker: Brave's adblock-rust engine (WASM) for cosmetic filtering + converted declarativeNetRequest rulesets for network blocking.",
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; base-uri 'none'; frame-ancestors 'none'"

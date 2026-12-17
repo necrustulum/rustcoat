@@ -12,6 +12,7 @@ import { cssFromSelectors, isSafeSelector } from './sanitize.js';
 import { refreshLists } from './lists.js';
 import { dynamicRulesFromLists, buildRemovedAllowRules, LIVE_ID_START, LIVE_ID_END, DELTA_ID_START, DELTA_ID_END } from './dnr_live.js';
 import { DELTA_STATE_KEY, planDelta, buildDeltaRules, isDeltaRuleId } from './dnr_delta.js';
+import { USER_HIDE_TEMP_KEY, USER_TEMP_TTL_MS, normalizeRules, listRules, addRule, removeRule, hostsWithRules } from './user_rules.js';
 import { UBO_ASSETS_URL, pickDefaultAssets, sourcesWithExtras, canonicalizeListUrl } from './ubo_defaults.js';
 import { parseScriptletRules, selectScriptlets } from './scriptlets.js';
 import { runScriptlets } from './scriptlet_runner.js';
@@ -824,9 +825,21 @@ async function syncScriptletRegistrationNow() {
   }
 }
 
-async function getUserHide() {
-  const s = await storageGet(USER_HIDE_KEY);
-  return s[USER_HIDE_KEY] && typeof s[USER_HIDE_KEY] === 'object' ? s[USER_HIDE_KEY] : {};
+// Picker rules: perm (`userHide`) + temp (`userHideTempV1`, expires at until).
+// Expired temp entries are pruned on every read (write-back only if changed).
+async function getUserRules(now = Date.now()) {
+  const s = await storageGet([USER_HIDE_KEY, USER_HIDE_TEMP_KEY]);
+  const rawPerm = s[USER_HIDE_KEY] && typeof s[USER_HIDE_KEY] === 'object' ? s[USER_HIDE_KEY] : {};
+  const rawTemp = s[USER_HIDE_TEMP_KEY] && typeof s[USER_HIDE_TEMP_KEY] === 'object' ? s[USER_HIDE_TEMP_KEY] : {};
+  const state = normalizeRules(rawPerm, rawTemp, now);
+  if (JSON.stringify(state.temp) !== JSON.stringify(rawTemp)) {
+    await storageSet({ [USER_HIDE_TEMP_KEY]: state.temp }).catch(() => {});
+  }
+  return state;
+}
+
+async function saveUserRules(state) {
+  await storageSet({ [USER_HIDE_KEY]: state.perm, [USER_HIDE_TEMP_KEY]: state.temp });
 }
 
 // --- cosmetic: per-document CSS injection on navigation ---------------------
@@ -856,8 +869,9 @@ async function applyCosmeticToTab(tabId, url) {
       selectors.push(...Array.from(res.hide_selectors || []));
       if (Array.isArray(res.procedural_actions)) procedural = res.procedural_actions;
     } catch (_) {}
-    const userHide = await getUserHide();
-    if (Array.isArray(userHide[host])) selectors.push(...userHide[host]);
+    // User hide rules (picker) are NOT injected here: the content script owns
+    // <style data-abrs-userhide> built from chrome.storage.local (perm + temp
+    // with until > now), so deleting a rule un-hides the element instantly.
     if (selectors.length) {
       await chrome.scripting.insertCSS({
         target: { tabId },
@@ -1024,8 +1038,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             if (Array.isArray(generic)) selectors.push(...generic);
           } catch (_) {}
         }
-        const userHide = await getUserHide();
-        if (Array.isArray(userHide[host])) selectors.push(...userHide[host]);
+        // User hide rules are applied by the content script's own
+        // <style data-abrs-userhide> (storage-driven), not merged here — so the
+        // fast-path cache entry below holds engine selectors only.
         if (selectors.length) {
           const target = { tabId: sender.tab.id };
           if (typeof sender.frameId === 'number') target.frameIds = [sender.frameId];
@@ -1119,22 +1134,67 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: false });
           return;
         }
-        const userHide = await getUserHide();
-        const list = Array.isArray(userHide[host]) ? userHide[host] : [];
-        if (!list.includes(selector)) list.push(selector);
-        userHide[host] = list;
-        await storageSet({ [USER_HIDE_KEY]: userHide });
-        if (tab && tab.id != null) {
-          try {
-            await chrome.scripting.insertCSS({
-              target: { tabId: tab.id },
-              css: cssFromSelectors([selector]),
-            });
-          } catch (_) {}
+        const kind = msg.mode === 'temp' ? 'temp' : 'perm';
+        const ttlMs = Number.isFinite(msg.ttlMs) && msg.ttlMs > 0 ? msg.ttlMs : USER_TEMP_TTL_MS;
+        const now = Date.now();
+        const st = await getUserRules(now);
+        const res = addRule(st, host, selector, kind, now, ttlMs);
+        if (res.added) {
+          await saveUserRules(res.state);
+          await diag('user hide: ' + kind + ' ' + host + ' ' + selector.slice(0, 80));
         }
-        sendResponse({ ok: true, count: list.length });
+        // The page itself updates via chrome.storage.onChanged in the content
+        // script (no insertCSS here: the content owns the user-hide style).
+        sendResponse({ ok: true, added: !!res.added, full: !!res.full, kind, rules: listRules(res.state, host, now) });
       } catch (e) {
         sendResponse({ ok: false, error: String(e && e.message) });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === 'pickerRules' || msg.type === 'userRules') {
+    void (async () => {
+      try {
+        const now = Date.now();
+        const st = await getUserRules(now);
+        const host = String(msg.host || '');
+        sendResponse({ ok: true, rules: listRules(st, host, now), count: listRules(st, host, now).length });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e && e.message), rules: [] });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === 'pickerDelete' || msg.type === 'userRulesDelete') {
+    void (async () => {
+      try {
+        const now = Date.now();
+        const host = String(msg.host || '');
+        const st = await getUserRules(now);
+        const res = removeRule(st, host, String(msg.selector || ''), msg.kind);
+        if (res.removed) {
+          await saveUserRules(res.state);
+          await diag('user hide: removed ' + (msg.kind || 'any') + ' ' + host + ' ' + String(msg.selector || '').slice(0, 80));
+        }
+        sendResponse({ ok: true, removed: !!res.removed, rules: listRules(res.state, host, now) });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e && e.message), rules: [] });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === 'userRulesAll') {
+    void (async () => {
+      try {
+        const now = Date.now();
+        const st = await getUserRules(now);
+        const hosts = hostsWithRules(st, now);
+        sendResponse({ ok: true, hosts, total: hosts.reduce((a, x) => a + x.rules.length, 0) });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e && e.message), hosts: [], total: 0 });
       }
     })();
     return true;

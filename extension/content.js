@@ -222,6 +222,92 @@
     return procRules.length;
   }
 
+  // --- user hide rules (picker): content-owned <style data-abrs-userhide> ----
+  // The SW no longer injects userHide into its CSS: the content script renders
+  // the rules itself from chrome.storage.local — perm `userHide` and temp
+  // `userHideTempV1` entries whose `until > now`. chrome.storage.onChanged
+  // re-renders the style, so adding / deleting a rule in the picker panel or
+  // the popup hides / un-hides the element instantly, without a reload; the
+  // same style is applied at document_start (before first paint).
+  let userHideTimer = 0;
+  function renderUserHide(permRaw, tempRaw) {
+    try {
+      if (userHideTimer) {
+        clearTimeout(userHideTimer);
+        userHideTimer = 0;
+      }
+      const host = location.hostname;
+      const lib = window.ProcLib;
+      const out = [];
+      const seen = new Set();
+      const add = (s) => {
+        if (typeof s === 'string' && s && !seen.has(s) && (!lib || lib.isSafeSelector(s))) {
+          seen.add(s);
+          out.push(s);
+        }
+      };
+      const now = Date.now();
+      const pl = permRaw && typeof permRaw === 'object' && Array.isArray(permRaw[host]) ? permRaw[host] : [];
+      for (const s of pl) add(s);
+      const tl = tempRaw && typeof tempRaw === 'object' && Array.isArray(tempRaw[host]) ? tempRaw[host] : [];
+      let nextUntil = 0;
+      for (const e of tl) {
+        if (!e || typeof e.selector !== 'string') continue;
+        const until = Number(e.until);
+        if (!Number.isFinite(until) || until <= now) continue;
+        add(e.selector);
+        if (!nextUntil || until < nextUntil) nextUntil = until;
+      }
+      let st = document.querySelector('style[data-abrs-userhide]');
+      if (!out.length) {
+        if (st) st.remove();
+      } else {
+        if (!st) {
+          st = document.createElement('style');
+          st.setAttribute('data-abrs-userhide', '1');
+          const put = () => {
+            const root = document.documentElement;
+            if (!root) return false;
+            (document.head || root).appendChild(st);
+            return true;
+          };
+          if (!put()) {
+            const obs = new MutationObserver(() => {
+              if (put()) obs.disconnect();
+            });
+            obs.observe(document, { childList: true, subtree: false });
+          }
+        }
+        st.textContent = out.map((x) => x + ' { display: none !important; }').join('\n');
+      }
+      // Temp rules expire while the page stays open: re-render right after the
+      // nearest `until` (bounded to 24 h so a very long ttl does not overflow).
+      if (nextUntil) {
+        const wait = Math.min(Math.max(250, nextUntil - now + 250), 24 * 3600 * 1000);
+        userHideTimer = setTimeout(applyUserHide, wait);
+      }
+    } catch (_) {}
+  }
+  function applyUserHide() {
+    try {
+      if (!chrome.storage || !chrome.storage.local) return;
+      chrome.storage.local.get(['userHide', 'userHideTempV1'], (s) => {
+        try {
+          void chrome.runtime.lastError;
+          renderUserHide(s && s.userHide, s && s.userHideTempV1);
+        } catch (_) {}
+      });
+    } catch (_) {}
+  }
+  try {
+    if (chrome.storage && chrome.storage.onChanged) {
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local') return;
+        if (changes.userHide || changes.userHideTempV1) applyUserHide();
+      });
+    }
+  } catch (_) {}
+
   // --- fast-path cached cosmetic CSS + procedural (before first paint) ------
   // The SW stores the last applied payload per host in chrome.storage.local
   // (one key per host: cosmeticCacheV1:<host> = {selectors, procedural}; see
@@ -285,6 +371,7 @@
   // URL-specific hide selectors for this frame's new document immediately.
   // Cached CSS goes in first (synchronously with the first ask) so the page
   // never paints the ad slots while the SW wakes up.
+  applyUserHide();
   applyCachedSelectors();
   ask(true);
   if (document.readyState === 'loading') {

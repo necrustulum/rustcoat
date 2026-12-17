@@ -40,6 +40,7 @@ node test/validate-extension.mjs
 node test/lists.test.mjs
 node test/proc.test.mjs
 node test/cosmetic_cache.test.mjs
+node test/user_rules.test.mjs
 node test/dnr_live.test.mjs
 node test/dnr_delta.test.mjs
 node test/ubo_defaults.test.mjs
