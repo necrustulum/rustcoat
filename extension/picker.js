@@ -6,12 +6,14 @@
 //    keeps velocity so direction changes stay interruptible) and squashes /
 //    stretches along the velocity vector (LiquidLens::stretch_vec:
 //    w*(1+0.45·s), h*(1−0.14·s), s = clamp(|v|/v0, 0, 0.85))
-//  • a caret accent capsule sits on the lens's left edge and pulses once per
-//    selection change (debian-image caret: capsule width 2.6+1.1·pulse,
-//    height 78% of the line, accent glow 0.10+0.16·pulse, spring 0.16/0.86)
-//  • glass material (ClearSpec / liquid_lens recipe): backdrop blur 3 px,
-//    saturate 1.5, white highlight edge, inner shadow, accent tint 0.2 light
-//    / 0.32 dark; panel = card recipe blur 26 px, hairline border, specular
+//  • NO caret accent bar on the lens edge (removed by request); the highlight
+//    is a clear liquid-glass lens WITHOUT backdrop blur (blur removed by
+//    request — only the opening panel keeps its blur)
+//  • glass material: transparent colourless fill, bright specular rim, thin
+//    inner highlight and a small drop shadow; no backdrop-filter on the lens,
+//    so the highlight costs one composited box per frame; the lens only
+//    touches the DOM when the quantised geometry changes (transform + size);
+//    panel = card recipe blur 26 px, hairline border, specular (kept)
 //  • click opens a glass panel anchored to the element (transform-origin at
 //    the element, glassContainer enter 500 ms cubic-bezier(0.32,1.24,0.62,1)):
 //    shield icon (same as the popup / extension), «Скрыть навсегда»,
@@ -85,7 +87,6 @@
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
       -webkit-font-smoothing: antialiased;
       --accent: #b7410e; --accent-ink: #ffffff;
-      --tint: rgba(183, 65, 14, 0.22);
       --fg: #1d1d1f; --fg-muted: #6e6e73;
       --panel-bg: rgba(250, 250, 252, 0.80); --panel-border: rgba(0, 0, 0, 0.08);
       --panel-spec: rgba(255, 255, 255, 0.85);
@@ -94,13 +95,15 @@
       --badge-bg: rgba(0, 0, 0, 0.06); --badge-temp: rgba(183, 65, 14, 0.12); --badge-temp-fg: #8a3209;
       --danger: #d70015; --danger-bg: rgba(215, 0, 21, 0.10);
       --icon-bg: rgba(183, 65, 14, 0.12); --chip-bg: rgba(250, 250, 252, 0.80);
-      --lens-bg: rgba(255, 255, 255, 0.10); --lens-border: rgba(255, 255, 255, 0.55);
-      --lens-spec: rgba(255, 255, 255, 0.65);
+      --lens-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.05) 100%);
+      --lens-border: rgba(255, 255, 255, 0.72);
+      --lens-spec: rgba(255, 255, 255, 0.9);
+      --lens-rim: rgba(255, 255, 255, 0.28);
+      --lens-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
     }
     @media (prefers-color-scheme: dark) {
       .root {
         --accent: #e0652a; --accent-ink: #ffffff;
-        --tint: rgba(224, 101, 42, 0.32);
         --fg: #f5f5f7; --fg-muted: #98989d;
         --panel-bg: rgba(28, 28, 30, 0.72); --panel-border: rgba(255, 255, 255, 0.14);
         --panel-spec: rgba(255, 255, 255, 0.16);
@@ -109,8 +112,11 @@
         --badge-bg: rgba(255, 255, 255, 0.10); --badge-temp: rgba(224, 101, 42, 0.22); --badge-temp-fg: #f2a57a;
         --danger: #ff453a; --danger-bg: rgba(255, 69, 58, 0.16);
         --icon-bg: rgba(224, 101, 42, 0.20); --chip-bg: rgba(28, 28, 30, 0.72);
-        --lens-bg: rgba(255, 255, 255, 0.06); --lens-border: rgba(255, 255, 255, 0.30);
-        --lens-spec: rgba(255, 255, 255, 0.35);
+        --lens-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.03) 100%);
+        --lens-border: rgba(255, 255, 255, 0.42);
+        --lens-spec: rgba(255, 255, 255, 0.55);
+        --lens-rim: rgba(255, 255, 255, 0.14);
+        --lens-shadow: 0 2px 12px rgba(0, 0, 0, 0.32);
       }
     }
     @media (prefers-contrast: more) {
@@ -120,32 +126,19 @@
 
     .lens {
       position: absolute; left: 0; top: 0; box-sizing: border-box;
-      border-radius: 10px; pointer-events: none; opacity: 0;
+      border-radius: 12px; pointer-events: none; opacity: 0;
       background: var(--lens-bg);
-      -webkit-backdrop-filter: blur(3px) saturate(1.5);
-      backdrop-filter: blur(3px) saturate(1.5);
-      border: 1px solid var(--lens-border);
-      box-shadow: inset 0 1px 0 var(--lens-spec), inset 0 -1px 0 rgba(0, 0, 0, 0.06),
-        0 8px 26px rgba(0, 0, 0, 0.22);
-      will-change: transform, width, height, opacity;
+      border: 1.5px solid var(--lens-border);
+      box-shadow: inset 0 1px 0 var(--lens-spec), inset 0 0 0 1px var(--lens-rim),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.07), var(--lens-shadow);
+      contain: layout paint style;
+      will-change: transform, opacity;
       transition: opacity 140ms ease, border-color 160ms ease;
     }
-    .lens::after {
-      content: ""; position: absolute; inset: 0; border-radius: inherit;
-      background: var(--tint); transition: opacity 200ms ease;
-    }
-    .lens.locked { border-color: var(--accent); }
-    .lens.locked::after { opacity: 0.55; }
-
-    .caret {
-      position: absolute; left: 0; top: 0; width: 2.6px; height: 16px;
-      border-radius: 999px; background: var(--accent); opacity: 0; pointer-events: none;
-      box-shadow: 0 0 0 2.5px rgba(183, 65, 14, 0.18);
-      will-change: transform, height, width, opacity;
-      transition: opacity 140ms ease;
-    }
-    @media (prefers-color-scheme: dark) {
-      .caret { box-shadow: 0 0 0 2.5px rgba(224, 101, 42, 0.20); }
+    .lens.locked {
+      border-color: var(--accent);
+      box-shadow: inset 0 1px 0 var(--lens-spec), inset 0 0 0 1px var(--lens-rim),
+        0 0 0 1px var(--accent), var(--lens-shadow);
     }
 
     .chip {
@@ -271,11 +264,9 @@
 
   const lens = document.createElement('div');
   lens.className = 'lens';
-  const caret = document.createElement('div');
-  caret.className = 'caret';
   const chip = document.createElement('div');
   chip.className = 'chip';
-  wrap.append(lens, caret, chip);
+  wrap.append(lens, chip);
 
   const panel = document.createElement('div');
   panel.className = 'panel';
@@ -311,10 +302,7 @@
     y: new Spring(0),
     w: new Spring(0),
     h: new Spring(0),
-    pulse: new Spring(0),
   };
-  springs.pulse.damping = 0.86;
-  springs.pulse.response = 0.16;
 
   let alive = true;
   let mode = 'hover'; // 'hover' | 'panel' | 'toast'
@@ -414,8 +402,6 @@
       springs.y.set(r.top);
       springs.w.set(r.width);
       springs.h.set(r.height);
-      springs.pulse.x = 1;
-      springs.pulse.v = 0;
     }
     chip.textContent = describe(el) + ' · ' + Math.round(r.width) + '×' + Math.round(r.height);
     return true;
@@ -444,7 +430,6 @@
     const y = springs.y.x;
     const w = Math.max(0, springs.w.x);
     const h = Math.max(0, springs.h.x);
-    const pulse = Math.max(0, Math.min(1.6, springs.pulse.x));
     // squash & stretch along the velocity vector (LiquidLens::stretch_vec)
     let wst = w;
     let hst = h;
@@ -481,19 +466,6 @@
       lens.style.height = hst.toFixed(2) + 'px';
       lens.style.opacity = visible ? '1' : '0';
     }
-    // caret: accent capsule on the left edge, pulses on selection change
-    const cw = 2.6 + 1.1 * (RM ? 0 : Math.min(1, pulse));
-    const ch = Math.max(12, Math.min(h * 0.78, 72));
-    const cxp = x - 2;
-    const cyp = y + (h - ch) / 2;
-    const caretKey = [Math.round(cxp * 4), Math.round(cyp * 4), Math.round(cw * 100), Math.round(ch * 4), visible ? 1 : 0].join(',');
-    if (caretKey !== (paint._caretKey || '')) {
-      paint._caretKey = caretKey;
-      caret.style.transform = 'translate3d(' + (cxp - cw / 2).toFixed(2) + 'px,' + cyp.toFixed(2) + 'px,0)';
-      caret.style.width = cw.toFixed(2) + 'px';
-      caret.style.height = ch.toFixed(2) + 'px';
-      caret.style.opacity = visible ? '1' : '0';
-    }
     // chip follows the lens top-left, above the element
     if (mode === 'hover' && visible) {
       const cx = Math.max(6, Math.min(x, window.innerWidth - 310));
@@ -511,9 +483,9 @@
     const dt = lastT ? Math.min(0.032, Math.max(0.001, (t - lastT) / 1000)) : 0.016;
     lastT = t;
     if (!RM) {
-      for (const k of ['x', 'y', 'w', 'h', 'pulse']) springs[k].step(dt);
+      for (const k of ['x', 'y', 'w', 'h']) springs[k].step(dt);
     } else {
-      for (const k of ['x', 'y', 'w', 'h', 'pulse']) springs[k].snap(springs[k].target);
+      for (const k of ['x', 'y', 'w', 'h']) springs[k].snap(springs[k].target);
     }
     paint();
     raf = requestAnimationFrame(frame);
