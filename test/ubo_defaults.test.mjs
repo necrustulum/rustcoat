@@ -53,6 +53,12 @@ ok(canonicalizeListUrl('https://easylist.to/easylist/easylist.txt') === 'https:/
 ok(canonicalizeListUrl('https://ublockorigin.github.io/uAssets/thirdparties/easylist.txt') === 'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/thirdparties/easylist/easylist.txt', 'thirdparties easylist canonicalized to nested raw path (Pages flat path has no raw twin)');
 ok(canonicalizeListUrl('https://ublockorigin.github.io/uAssets/thirdparties/other.txt') === 'https://ublockorigin.github.io/uAssets/thirdparties/other.txt', 'unmapped thirdparties stays on Pages');
 ok(canonicalizeListUrl('https://ublockorigin.github.io/uAssets/filters/x.txt?y=1') === 'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/x.txt?y=1', 'query preserved');
+ok(
+  canonicalizeListUrl('https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=1&mimetype=plaintext') ===
+    'https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext',
+  'pgl hosts-format URL -> ABP-format URL (hosts text has no || / ## / "! " and is rejected by looksLikeList)'
+);
+ok(picked.find((p) => p.key === 'plowe-0').url.includes('hostformat=adblockplus'), 'picked pgl entry is the ABP-format URL');
 ok(isAllowedListUrl('https://filters.adtidy.org/extension/ublock/filters/1.txt') && isAllowedListUrl('https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt'), 'AdGuard CDN + GitHub raw allowed');
 
 // extras & dedupe
@@ -60,6 +66,7 @@ const src = sourcesWithExtras(picked);
 ok(src.length === picked.length + STATIC_EXTRAS.length, 'picked + adguard extras, got ' + src.length);
 ok(src[src.length - 1].url === STATIC_EXTRAS[STATIC_EXTRAS.length - 1].url, 'extras appended at the end');
 ok(STATIC_EXTRAS.some((e) => e.url.includes('/filters/1.txt')) && STATIC_EXTRAS.some((e) => e.url.includes('/filters/2.txt')), 'AdGuard Russian + Base present');
+ok(STATIC_EXTRAS.some((e) => e.url.includes('/filters/19.txt')), 'AdGuard Popups (Yandex anti-adblock rules) present');
 const withDup = sourcesWithExtras([{ name: 'x', url: STATIC_EXTRAS[0].url }]);
 ok(withDup.length === STATIC_EXTRAS.length, 'extras deduped against picked');
 

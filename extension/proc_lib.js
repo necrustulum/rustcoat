@@ -83,6 +83,21 @@
         if (typeof st.arg !== 'string' || !st.arg || st.arg.length > MAX_XPATH) return null;
         if (/[\x00-\x1f]/.test(st.arg)) return null;
         steps.push({ type: 'xpath', arg: st.arg });
+      } else if (st.type === 'matches-path') {
+        // uBO :matches-path(arg): arg is plain text (substring of path+search)
+        // or a /regex/flags literal. Validated here; evaluated at runtime
+        // against location.pathname + location.search.
+        if (typeof st.arg !== 'string' || !st.arg || st.arg.length > MAX_XPATH) return null;
+        if (/[\x00-\x1f]/.test(st.arg)) return null;
+        const m = /^\/(.+)\/([gimuys]*)$/.exec(st.arg);
+        if (m) {
+          try {
+            new RegExp(m[1], m[2].replace(/[gy]/g, ''));
+          } catch (_) {
+            return null;
+          }
+        }
+        steps.push({ type: 'matches-path', arg: st.arg });
       } else {
         return null; // unsupported step -> whole rule dropped
       }
@@ -119,7 +134,23 @@
     return out;
   }
 
-  const api = { isSafeSelector, sanitizeStyleDecl, compileRule, compileRules };
+  // uBO :matches-path(arg) semantics: arg is plain text (substring of
+  // path+query) or a /regex/flags literal tested against path+query.
+  function matchesPath(pattern, pathAndSearch) {
+    try {
+      const s = String(pattern || '');
+      const target = String(pathAndSearch == null ? '' : pathAndSearch);
+      const m = /^\/(.+)\/([gimuys]*)$/.exec(s);
+      const re = m
+        ? new RegExp(m[1], m[2].replace(/[gy]/g, ''))
+        : new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      return re.test(target);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  const api = { isSafeSelector, sanitizeStyleDecl, compileRule, compileRules, matchesPath };
   root.ProcLib = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : self);

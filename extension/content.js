@@ -10,6 +10,14 @@
   let lastRun = 0;
   const THROTTLE_MS = 800;
 
+  // Cosmetic apply is best-effort at document_start: if the service worker
+  // (and its wasm engine) is not up yet on a fresh/refresh load the first ask
+  // answers ok:false. Keep retrying until selectors actually applied.
+  let appliedOnce = false;
+  let retryTimer = 0;
+  const RETRY_MS = 600;
+  const MAX_RETRIES = 30;
+
   function collect() {
     const classes = new Set();
     const ids = new Set();
@@ -27,28 +35,54 @@
     };
   }
 
-  function ask() {
+  function stopRetries() {
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = 0; }
+  }
+
+  function ask(force) {
     if (pending) return;
+    if (!force && appliedOnce) { stopRetries(); return; }
     const now = Date.now();
-    if (now - lastRun < THROTTLE_MS) return;
+    if (!force && now - lastRun < THROTTLE_MS) return;
     lastRun = now;
     pending = true;
     const { classes, ids } = collect();
-    if (!classes.length && !ids.length) {
-      pending = false;
-      return;
-    }
     try {
       chrome.runtime.sendMessage(
         { type: 'genericHide', url: location.href, classes, ids },
-        () => {
+        (resp) => {
           void chrome.runtime.lastError;
           pending = false;
+          if (resp && resp.ok) {
+            appliedOnce = true;
+            stopRetries();
+            if (Array.isArray(resp.procedural) && resp.procedural.length) {
+              setProcedural(resp.procedural);
+            }
+          } else {
+            scheduleRetry();
+          }
         }
       );
     } catch (_) {
       pending = false;
+      scheduleRetry();
     }
+  }
+
+  function scheduleRetry() {
+    if (retryTimer || appliedOnce) return;
+    if (retryLeft <= 0) retryLeft = MAX_RETRIES;
+    if (--retryLeft <= 0) return;
+    retryTimer = setTimeout(() => { retryTimer = 0; ask(true); }, RETRY_MS);
+  }
+
+  // Re-ask path: visibility change / pageshow / explicit nudge from the SW.
+  function refresh() {
+    if (appliedOnce) return;
+    stopRetries();
+    retryLeft = MAX_RETRIES;
+    ask(true);
   }
 
   function startObserver() {
@@ -56,7 +90,9 @@
       const mo = new MutationObserver((mutations) => {
         for (const m of mutations) {
           if (m.addedNodes && m.addedNodes.length) {
-            ask();
+            // collect() walks the DOM; run it in an idle slot, not inside the
+            // mutation microtask that may land before the first paint.
+            whenIdle(() => ask(false));
             break;
           }
         }
@@ -73,6 +109,20 @@
   let procRules = [];
   let procTimer = 0;
   let procObserver = null;
+  let retryLeft = MAX_RETRIES;
+
+  // Defer non-essential main-thread work (collect() over the DOM, the
+  // generic class/id ask) off the first-paint path: the cached site selectors
+  // and procedural rules are already applied at document_start, the generic
+  // pass can safely wait for an idle slot.
+  function whenIdle(fn) {
+    try {
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(() => fn(), { timeout: 1500 });
+      else setTimeout(fn, 200);
+    } catch (_) {
+      setTimeout(fn, 200);
+    }
+  }
 
   function applyAction(el, action) {
     if (!el || !el.style) return;
@@ -98,6 +148,10 @@
     let set = null;
     for (let i = 0; i < steps.length; i++) {
       const st = steps[i];
+      if (st.type === 'matches-path') {
+        if (!lib.matchesPath(st.arg, location.pathname + location.search)) return;
+        continue;
+      }
       if (st.type === 'css-selector' && set === null) {
         let nodes;
         try {
@@ -168,25 +222,88 @@
     return procRules.length;
   }
 
+  // --- fast-path cached cosmetic CSS + procedural (before first paint) ------
+  // The SW stores the last applied payload per host in chrome.storage.local
+  // (one key per host: cosmeticCacheV1:<host> = {selectors, procedural}; see
+  // cosmetic_cache.js). Reading it here and injecting the <style>/procedural
+  // rules at document_start hides the ad slots before first paint and without
+  // waiting for the (possibly sleeping) service worker to wake up and
+  // deserialize the engine — otherwise a refresh (F5) flashes ads for the time
+  // the engine takes to come up. Selectors are re-validated with the same
+  // ProcLib whitelist the SW uses; procedural rules are compiled by ProcLib.
+  function applyCachedSelectors() {
+    try {
+      if (!chrome.storage || !chrome.storage.local) return;
+      const key = 'cosmeticCacheV1:' + location.hostname;
+      chrome.storage.local.get(key, (s) => {
+        try {
+          void chrome.runtime.lastError;
+          const entry = s && s[key];
+          if (!entry || typeof entry !== 'object') return;
+          const list = Array.isArray(entry.selectors) ? entry.selectors : [];
+          const lib = window.ProcLib;
+          const good = list.filter((x) => typeof x === 'string' && x && (!lib || lib.isSafeSelector(x)));
+          if (good.length) {
+            const st = document.createElement('style');
+            st.setAttribute('data-abrs-cache', '1');
+            st.textContent = good.map((x) => x + ' { display: none !important; }').join('\n');
+            const put = () => {
+              const root = document.documentElement;
+              if (!root) return false;
+              (document.head || root).appendChild(st);
+              return true;
+            };
+            if (!put()) {
+              const obs = new MutationObserver(() => {
+                if (put()) obs.disconnect();
+              });
+              obs.observe(document, { childList: true, subtree: false });
+            }
+          }
+          if (Array.isArray(entry.procedural) && entry.procedural.length && lib) {
+            setProcedural(entry.procedural);
+          }
+        } catch (_) {}
+      });
+    } catch (_) {}
+  }
+
   try {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (msg && msg.type === 'procedural') {
         const count = setProcedural(msg.rules || []);
         sendResponse({ ok: true, count });
+      } else if (msg && msg.type === 'cosmeticRefresh') {
+        refresh();
+        sendResponse({ ok: true });
       }
       return undefined;
     });
   } catch (_) {}
 
+  // First ask at document_start itself (empty classes/ids): the SW applies the
+  // URL-specific hide selectors for this frame's new document immediately.
+  // Cached CSS goes in first (synchronously with the first ask) so the page
+  // never paints the ad slots while the SW wakes up.
+  applyCachedSelectors();
+  ask(true);
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => {
-      ask();
       startObserver();
       scheduleProcedural();
+      whenIdle(() => ask(true));
     });
   } else {
-    ask();
     startObserver();
     scheduleProcedural();
   }
+
+  // Best-effort re-ask while the page is visible: catches the case where the
+  // engine finishes building right after document_start raced past us.
+  try {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') refresh();
+    });
+    window.addEventListener('pageshow', refresh);
+  } catch (_) {}
 })();

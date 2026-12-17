@@ -49,6 +49,26 @@ export function normalizeListText(t) {
   return lines.join('\n').replace(/\n+$/, '');
 }
 
+// A mirror can lag the primary: the uAssets Pages copy is deployed by a
+// workflow after the commit (~1 min) and is served with Cache-Control:
+// max-age=600, so an edge can hand out the previous copy for up to ~10 min
+// after an upstream edit. During that window a mismatch is replication lag,
+// not tampering. So a mismatch is first treated as "pending": the update is
+// withheld for this pass, a retry alarm is scheduled, and only a mismatch
+// that persists past QUORUM_GRACE_MS (well over the 10-min CDN TTL) is
+// treated as suspicious.
+export const QUORUM_GRACE_MS = 20 * 60 * 1000;
+
+// pendingSince: timestamp of the first mismatch of the current streak (null
+// when the last check matched). Returns the verdict and the streak start to
+// persist.
+export function quorumVerdict(mismatch, pendingSince, now, graceMs = QUORUM_GRACE_MS) {
+  if (!mismatch) return { verdict: 'ok', pendingSince: null };
+  const since = Number.isFinite(pendingSince) && pendingSince > 0 ? pendingSince : now;
+  if (now - since < graceMs) return { verdict: 'pending', pendingSince: since };
+  return { verdict: 'withhold', pendingSince: since };
+}
+
 // primary: [{url, text}] (already fetched). fetchText(url) -> string.
 export async function quorumCheck(primary, fetchText) {
   let verified = 0;

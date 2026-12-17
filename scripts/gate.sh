@@ -22,8 +22,9 @@ step "cargo deny"; if command -v cargo-deny >/dev/null 2>&1; then cargo deny che
 step "cargo vet"; if command -v cargo-vet >/dev/null 2>&1; then cargo vet || fail=1; else echo "SKIP: cargo-vet not installed (cargo install cargo-vet --locked)"; fi
 
 step "js tests"
-for t in validate-extension lists proc dnr_live ubo_defaults scriptlets scriptlets_static quorum signed_manifest smoke; do
-  node "test/$t.mjs" || fail=1
+for t in validate-extension lists proc cosmetic_cache dnr_live ubo_defaults scriptlets scriptlets_static quorum signed_manifest smoke; do
+  f="test/$t.test.mjs"; [ -f "$f" ] || f="test/$t.mjs"
+  node "$f" || fail=1
 done
 
 step "nightly-only checks (not run here)"

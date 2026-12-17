@@ -39,10 +39,13 @@ echo "== 4/4 tests"
 node test/validate-extension.mjs
 node test/lists.test.mjs
 node test/proc.test.mjs
+node test/cosmetic_cache.test.mjs
 node test/dnr_live.test.mjs
 node test/ubo_defaults.test.mjs
 node test/scriptlets.test.mjs
 node test/scriptlets_static.test.mjs
+node test/quorum.test.mjs
+node test/signed_manifest.test.mjs
 node test/smoke.mjs
 
 echo "== done: extension/ is ready to load unpacked"

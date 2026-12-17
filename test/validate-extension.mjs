@@ -4,7 +4,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ext = path.join(root, 'extension');
@@ -248,7 +248,7 @@ const fragment = JSON.parse(fs.readFileSync(path.join(ext, 'rules/rule_resources
 if (fragment.length !== rr.length) fail('rule_resources.json count mismatch');
 
 // Selector sanitizer tests: filter lists / picker are untrusted input.
-const sanitize = await import(path.join(ext, 'sanitize.js'));
+const sanitize = await import(pathToFileURL(path.join(ext, 'sanitize.js')).href);
 const good = ['##.ad', '.ad-banner', 'div > a[href^="x"]', '#main .ads:not(.keep)', 'a:has(> img)', "[data-ad='1']"];
 const bad = ['', '.ad}', 'a { background: url(//evil/x) }', '.a; body{color:red}', 'a\\62 c', '@import "x"',
   'a[href^="javascript:alert(1)"]', 'x'.repeat(1001), '.a{', 'a,b{}'];

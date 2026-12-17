@@ -11,6 +11,7 @@
 
 # Test caches and local logs
 /test/.cache/
+/test/e2e/.list-cache/
 *.log
 
 # Misc
@@ -19,3 +20,8 @@ __pycache__/
 
 # nested crate build dir (if built from engine/ directly)
 /engine/target/
+
+# Chrome-generated indexed DNR rulesets (created when the unpacked
+# extension is loaded) and local rename artifacts
+/extension/_metadata/
+*.j_

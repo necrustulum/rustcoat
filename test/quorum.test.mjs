@@ -1,6 +1,6 @@
 // Tests for extension/quorum.js (mirror quorum, level 2)
 import assert from 'node:assert/strict';
-import { mirrorUrlFor, normalizeListText, quorumCheck } from '../extension/quorum.js';
+import { mirrorUrlFor, normalizeListText, quorumCheck, quorumVerdict, QUORUM_GRACE_MS } from '../extension/quorum.js';
 
 let n = 0;
 const ok = (cond, msg) => {
@@ -66,5 +66,23 @@ const body = '! Title: x\n||ads.test^\n' + '||b.test^\n'.repeat(200);
   ok(q.verified === 0 && q.mismatched.length === 0 && q.unavailable.length === 0, 'no-mirror list skipped');
 }
 ok((await quorumCheck(null, async () => '')).verified === 0, 'null input');
+
+// quorumVerdict: a mismatch within the replication-lag grace window is
+// "pending" (withhold this pass + retry soon); only a mismatch that persists
+// past QUORUM_GRACE_MS is "withhold" (tampering).
+{
+  const v = quorumVerdict(false, 12345, 999999);
+  ok(v.verdict === 'ok' && v.pendingSince === null, 'no mismatch = ok, pending cleared');
+  const t0 = 1000000;
+  const v1 = quorumVerdict(true, null, t0);
+  ok(v1.verdict === 'pending' && v1.pendingSince === t0, 'first mismatch starts a pending streak');
+  const v2 = quorumVerdict(true, v1.pendingSince, t0 + QUORUM_GRACE_MS - 1);
+  ok(v2.verdict === 'pending' && v2.pendingSince === t0, 'mismatch within grace stays pending, same streak start');
+  const v3 = quorumVerdict(true, v1.pendingSince, t0 + QUORUM_GRACE_MS);
+  ok(v3.verdict === 'withhold' && v3.pendingSince === t0, 'mismatch past grace is withheld');
+  ok(QUORUM_GRACE_MS > 10 * 60 * 1000, 'grace exceeds GitHub Pages Cache-Control max-age=600');
+  ok(quorumVerdict(true, 0, t0).pendingSince === t0, 'zero/absent pendingSince starts a new streak');
+  ok(quorumVerdict(true, null, t0, 0).verdict === 'withhold', 'custom graceMs=0 withholds immediately');
+}
 
 console.log('QUORUM TESTS OK (' + n + ' assertions)');

@@ -11,10 +11,11 @@ import init, { Engine, engine_version, adblock_version } from './pkg/adblock_was
 import { cssFromSelectors, isSafeSelector } from './sanitize.js';
 import { refreshLists } from './lists.js';
 import { dynamicRulesFromLists, buildRemovedAllowRules, LIVE_ID_START, LIVE_ID_END } from './dnr_live.js';
-import { UBO_ASSETS_URL, pickDefaultAssets, sourcesWithExtras } from './ubo_defaults.js';
+import { UBO_ASSETS_URL, pickDefaultAssets, sourcesWithExtras, canonicalizeListUrl } from './ubo_defaults.js';
 import { parseScriptletRules, selectScriptlets } from './scriptlets.js';
 import { runScriptlets } from './scriptlet_runner.js';
-import { quorumCheck } from './quorum.js';
+import { quorumCheck, quorumVerdict, QUORUM_GRACE_MS } from './quorum.js';
+import { COSMETIC_CACHE_INDEX_KEY, cosmeticCacheKey, buildCosmeticEntry, pruneHostIndex } from './cosmetic_cache.js';
 import { verifySignedManifest, acceptManifestVersion } from './signed_manifest.js';
 
 const FALLBACK_LIST_SOURCES = [
@@ -53,6 +54,8 @@ const DNR_LIVE_KEY = 'dnrLiveV1';
 const STATIC_SCRIPTLET_ID = 'abrs-static';
 const DNR_LIVE_ALARM = 'dnrLive';
 const DNR_LIVE_PERIOD_MIN = 360;
+const QUORUM_RETRY_ALARM = 'quorumRetry';
+const QUORUM_RETRY_MIN = 4;
 const DNR_LIVE_CHUNK = 4000;
 const ALLOWLIST_KEY = 'allowlist';
 const USER_HIDE_KEY = 'userHide';
@@ -207,7 +210,9 @@ async function resolveListSources() {
   try {
     const stored = (await storageGet(LIST_SOURCES_KEY))[LIST_SOURCES_KEY];
     if (stored && Array.isArray(stored.sources) && stored.sources.length) {
-      listSources = stored.sources;
+      // stored sources may predate a canonicalizeListUrl rule (e.g. the pgl
+      // hosts-format URL) — apply it on read too so an old cache heals.
+      listSources = stored.sources.map((s) => Object.assign({}, s, { url: canonicalizeListUrl(s.url) }));
       return listSources;
     }
   } catch (_) {}
@@ -217,11 +222,17 @@ async function resolveListSources() {
 
 async function getLists() {
   const stored = await listCacheGet();
+  // A withheld quorum-pending update leaves the cache untouched; while the
+  // pending streak is open (persisted in listMeta so a SW restart keeps it)
+  // every getLists refetches and re-runs the mirror check instead of waiting
+  // out the 24 h TTL.
+  const metaBefore = (await storageGet(LIST_META_KEY))[LIST_META_KEY] || null;
+  const quorumPending = !!(metaBefore && metaBefore.quorumPendingSince);
   const res = await refreshLists({
     sources: await resolveListSources(),
     cache: stored,
     now: Date.now(),
-    ttlMs: LIST_TTL_MS,
+    ttlMs: quorumPending ? 0 : LIST_TTL_MS,
     fetchText,
   });
   try {
@@ -260,17 +271,25 @@ async function getLists() {
     ).catch(() => null);
     const quorumMismatch = !!(quorum && quorum.mismatched.length > 0);
     const prev = (await storageGet(LIST_META_KEY))[LIST_META_KEY] || null;
-    const suspicious =
-      !forceListsNext &&
-      (quorumMismatch || (!(prev && prev.bytes > 0) ? false : bytes > prev.bytes * 1.5 || bytes < prev.bytes * 0.5));
+    const qv = quorumVerdict(quorumMismatch, prev && prev.quorumPendingSince, Date.now());
+    const sizeAnomaly = !!(prev && prev.bytes > 0) && (bytes > prev.bytes * 1.5 || bytes < prev.bytes * 0.5);
+    const suspicious = !forceListsNext && (sizeAnomaly || qv.verdict !== 'ok');
     if (suspicious) {
+      const pending = qv.verdict === 'pending';
       await storageSet({
         [LIST_META_KEY]: Object.assign({}, prev, {
-          anomaly: true,
+          anomaly: !pending,
           quorum: quorum || null,
+          quorumPendingSince: pending ? qv.pendingSince : null,
           withheld: { ts: Date.now(), bytes, sha256, lists: res.urls.length, quorumMismatch },
         }),
       }).catch(() => {});
+      if (pending) {
+        scheduleQuorumRetry();
+        await diag('lists: quorum mismatch (mirror lag?), retry in ' + QUORUM_RETRY_MIN + ' min');
+      } else if (quorumMismatch) {
+        await diag('lists: quorum mismatch persisted ' + Math.round(QUORUM_GRACE_MS / 60000) + ' min, update withheld');
+      }
       const cachedUrls = Object.keys(stored.lists || {});
       return { joined: cachedUrls.map((u) => stored.lists[u]).join('\n'), urls: cachedUrls };
     }
@@ -290,6 +309,7 @@ async function getLists() {
         anomaly: false,
         withheld: null,
         quorum: quorum || null,
+        quorumPendingSince: null,
         failed: res.failed.length,
         lists: res.urls.length,
       },
@@ -310,9 +330,25 @@ async function getLists() {
     } catch (_) {}
   }
   return { joined: res.joined, urls: res.urls };
-}
+  }
 
-async function buildEngine() {
+  let engineReadySent = false;
+  async function broadcastCosmeticRefresh() {
+    // Nudge already-open pages to re-ask cosmetic selectors once the engine is
+    // actually up: a document_start content script that raced ahead of the
+    // (MV3, restart-on-refresh) service worker answered ok:false and otherwise
+    // never re-asks on a static page.
+    try {
+      const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] });
+      for (const t of tabs || []) {
+        if (t.id == null) continue;
+        chrome.tabs.sendMessage(t.id, { type: 'cosmeticRefresh' }).catch(() => {});
+        void applyCosmeticToTab(t.id, t.url);
+      }
+    } catch (_) {}
+  }
+
+  async function buildEngine() {
   const t0 = Date.now();
   const { joined, urls } = await getLists();
   const listsMs = Date.now() - t0;
@@ -364,6 +400,7 @@ async function buildEngine() {
     'engine ' + mode + ' ' + engineMs + 'ms (lists ' + listsMs + 'ms, idb ' + idbMs + 'ms, ' + mode + ' ' + workMs + 'ms, scriptlets ' + parseMs + 'ms; ' +
       urls.length + ' lists, ' + joined.length + ' chars, wasm ' + wasmAdblockVersion + ')'
   );
+  if (!engineReadySent) { engineReadySent = true; void broadcastCosmeticRefresh(); }
 }
 
 async function ensureEngine() {
@@ -437,14 +474,13 @@ async function refreshDynamicRules(force = false) {
   // mark the update partial instead; gate only on complete fetches.
   const quorum = failed.length === 0 ? await quorumCheck(entries, fetchText).catch(() => null) : null;
   const quorumMismatch = !!(quorum && quorum.mismatched.length > 0);
-  const suspicious =
-    !force &&
-    failed.length === 0 &&
-    (quorumMismatch ||
-      (!!(prevMeta && prevMeta.count > 0) &&
-        (built.rules.length > prevMeta.count * 1.3 ||
-          built.rules.length < prevMeta.count * 0.7 ||
-          (prevMeta.bytes > 0 && (liveBytes > prevMeta.bytes * 1.5 || liveBytes < prevMeta.bytes * 0.5)))));
+  const qv = quorumVerdict(quorumMismatch, prevMeta && prevMeta.quorumPendingSince, Date.now());
+  const sizeAnomaly =
+    !!(prevMeta && prevMeta.count > 0) &&
+    (built.rules.length > prevMeta.count * 1.3 ||
+      built.rules.length < prevMeta.count * 0.7 ||
+      (prevMeta.bytes > 0 && (liveBytes > prevMeta.bytes * 1.5 || liveBytes < prevMeta.bytes * 0.5)));
+  const suspicious = !force && failed.length === 0 && (sizeAnomaly || qv.verdict !== 'ok');
   if (suspicious) {
     let withheldSha = null;
     try {
@@ -453,16 +489,23 @@ async function refreshDynamicRules(force = false) {
         .map((b) => b.toString(16).padStart(2, '0'))
         .join('');
     } catch (_) {}
-    await diag('live DNR: suspicious update withheld (mismatch=' + quorumMismatch + ', failed=' + failed.length + ')');
+    const pending = qv.verdict === 'pending';
+    if (pending) scheduleQuorumRetry();
+    await diag(
+      pending
+        ? 'live DNR: quorum mismatch (mirror lag?), retry in ' + QUORUM_RETRY_MIN + ' min (mismatched ' + (quorum ? quorum.mismatched.length : 0) + ')'
+        : 'live DNR: suspicious update withheld (mismatch=' + quorumMismatch + ', failed=' + failed.length + ')'
+    );
     await storageSet({
       [DNR_LIVE_KEY]: Object.assign({}, prevMeta, {
-        anomaly: true,
+        anomaly: !pending,
         quorum: quorum || null,
+        quorumPendingSince: pending ? qv.pendingSince : null,
         withheld: { ts: Date.now(), count: built.rules.length, bytes: liveBytes, sha256: withheldSha, quorumMismatch },
         lastAttempt: Date.now(),
       }),
     }).catch(() => {});
-    return { ok: false, error: 'suspicious update withheld', withheld: true };
+    return { ok: false, error: pending ? 'quorum mismatch, retry scheduled' : 'suspicious update withheld', withheld: true };
   }
   try {
     const newDomains = built.rules.map((r) => r.condition.urlFilter.slice(2, -1));
@@ -518,6 +561,7 @@ async function refreshDynamicRules(force = false) {
     anomaly: false,
     withheld: null,
     quorum: quorum || null,
+    quorumPendingSince: null,
     partial: failed.length > 0,
     domains: metaDomains || prevMeta.domains || [],
     allowCount: metaAllowCount,
@@ -568,6 +612,16 @@ function ensureDnrAlarm() {
       delayInMinutes: 1,
       periodInMinutes: DNR_LIVE_PERIOD_MIN,
     });
+  } catch (_) {}
+}
+
+// One-shot retry after a quorum mismatch that looks like mirror replication
+// lag (GitHub Pages deploys after a commit and caches for 10 min): re-check
+// the mirror in a few minutes instead of withholding the update for the 6 h
+// live-DNR period (or the 24 h list TTL).
+function scheduleQuorumRetry() {
+  try {
+    chrome.alarms.create(QUORUM_RETRY_ALARM, { delayInMinutes: QUORUM_RETRY_MIN });
   } catch (_) {}
 }
 
@@ -656,31 +710,57 @@ chrome.storage.onChanged.addListener((changes, area) => {
 // cosmeticEnabled toggles the registration; the per-site allowlist becomes
 // excludeMatches. Rules from lists updated after the build still go through
 // the runtime executeScript fallback.
-async function syncScriptletRegistration() {
+// Serialized + upsert (no unregister-then-register). onInstalled, onStartup,
+// module-eval and storage.onChanged all call this within milliseconds of each
+// other; check-then-act raced and Chrome rejects the WHOLE register call with
+// "Duplicate script ID" (leaving nothing registered -> scriptlets never run).
+let scriptletSyncQueue = Promise.resolve();
+function syncScriptletRegistration() {
+  scriptletSyncQueue = scriptletSyncQueue.then(syncScriptletRegistrationNow);
+  return scriptletSyncQueue;
+}
+
+async function syncScriptletRegistrationNow() {
   try {
-    const existing = await chrome.scripting.getRegisteredContentScripts();
-    if (existing.some((s) => s.id === STATIC_SCRIPTLET_ID)) {
-      await chrome.scripting.unregisterContentScripts({ ids: [STATIC_SCRIPTLET_ID] });
+    const existing = await chrome.scripting.getRegisteredContentScripts({
+      ids: [STATIC_SCRIPTLET_ID],
+    });
+    if (!gating.cosmeticEnabled) {
+      if (existing.length) {
+        await chrome.scripting.unregisterContentScripts({ ids: [STATIC_SCRIPTLET_ID] });
+      }
+      return;
     }
-    if (!gating.cosmeticEnabled) return;
     const excludeMatches = [];
     for (const h of gating.allowlist) {
       excludeMatches.push('*://' + h + '/*', '*://*.' + h + '/*');
     }
-    await chrome.scripting.registerContentScripts([
-      {
-        id: STATIC_SCRIPTLET_ID,
-        js: ['scriptlets_static.js'],
-        matches: ['<all_urls>'],
-        excludeMatches,
-        runAt: 'document_start',
-        world: 'MAIN',
-        allFrames: true,
-        persistAcrossSessions: true,
-      },
-    ]);
+    const script = {
+      id: STATIC_SCRIPTLET_ID,
+      js: ['scriptlets_static.js'],
+      matches: ['<all_urls>'],
+      excludeMatches,
+      runAt: 'document_start',
+      world: 'MAIN',
+      allFrames: true,
+      persistAcrossSessions: true,
+    };
+    if (existing.length) {
+      await chrome.scripting.updateContentScripts([script]);
+    } else {
+      try {
+        await chrome.scripting.registerContentScripts([script]);
+      } catch (e) {
+        if (String((e && e.message) || e).includes('Duplicate script ID')) {
+          await chrome.scripting.updateContentScripts([script]);
+        } else {
+          throw e;
+        }
+      }
+    }
   } catch (e) {
     console.warn('scriptlet registration failed', e && e.message);
+    void diag('scriptlets: registration failed: ' + String((e && e.message) || e));
   }
 }
 
@@ -690,6 +770,51 @@ async function getUserHide() {
 }
 
 // --- cosmetic: per-document CSS injection on navigation ---------------------
+
+async function applyCosmeticToTab(tabId, url) {
+  try {
+    if (!url || !/^https?:/i.test(url)) return;
+    if (!(await cosmeticEnabled())) return;
+    const host = hostOf(url);
+    if (await isSiteAllowed(host)) return;
+    const scBatch = selectScriptlets(scriptletRules, host);
+    if (scBatch.length) {
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId, allFrames: true },
+          func: runScriptlets,
+          args: [scBatch],
+          world: 'MAIN',
+          injectImmediately: true,
+        });
+      } catch (_) {}
+    }
+    const selectors = [];
+    let procedural = [];
+    try {
+      const res = await cosmeticResources(url);
+      selectors.push(...Array.from(res.hide_selectors || []));
+      if (Array.isArray(res.procedural_actions)) procedural = res.procedural_actions;
+    } catch (_) {}
+    const userHide = await getUserHide();
+    if (Array.isArray(userHide[host])) selectors.push(...userHide[host]);
+    if (selectors.length) {
+      await chrome.scripting.insertCSS({
+        target: { tabId },
+        css: cssFromSelectors(selectors),
+      });
+    }
+    if (procedural.length) {
+      pendingProcedural.set(tabId, procedural);
+      try {
+        await chrome.tabs.sendMessage(tabId, { type: 'procedural', rules: procedural });
+        pendingProcedural.delete(tabId);
+      } catch (_) {
+        // content script not ready yet at document_start: resent on 'complete'.
+      }
+    }
+  } catch (_) {}
+}
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === 'complete' && pendingProcedural.has(tabId)) {
@@ -701,49 +826,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     return;
   }
   if (changeInfo.status !== 'loading' || !tab.url || !/^https?:/i.test(tab.url)) return;
-  void (async () => {
-    try {
-      if (!(await cosmeticEnabled())) return;
-      const host = hostOf(tab.url);
-      if (await isSiteAllowed(host)) return;
-      const scBatch = selectScriptlets(scriptletRules, host);
-      if (scBatch.length) {
-        try {
-          await chrome.scripting.executeScript({
-            target: { tabId, allFrames: true },
-            func: runScriptlets,
-            args: [scBatch],
-            world: 'MAIN',
-            injectImmediately: true,
-          });
-        } catch (_) {}
-      }
-      const selectors = [];
-      let procedural = [];
-      try {
-        const res = await cosmeticResources(tab.url);
-        selectors.push(...Array.from(res.hide_selectors || []));
-        if (Array.isArray(res.procedural_actions)) procedural = res.procedural_actions;
-      } catch (_) {}
-      const userHide = await getUserHide();
-      if (Array.isArray(userHide[host])) selectors.push(...userHide[host]);
-      if (selectors.length) {
-        await chrome.scripting.insertCSS({
-          target: { tabId },
-          css: cssFromSelectors(selectors),
-        });
-      }
-      if (procedural.length) {
-        pendingProcedural.set(tabId, procedural);
-        try {
-          await chrome.tabs.sendMessage(tabId, { type: 'procedural', rules: procedural });
-          pendingProcedural.delete(tabId);
-        } catch (_) {
-          // content script not ready yet at document_start: resent on 'complete'.
-        }
-      }
-    } catch (_) {}
-  })();
+  void applyCosmeticToTab(tabId, tab.url);
 });
 
 // --- read-only navigation observer (for the blocking page) ------------------
@@ -836,6 +919,12 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     void refreshDynamicRules().catch(() => {});
     void refreshSignedManifest();
   }
+  if (alarm && alarm.name === QUORUM_RETRY_ALARM) {
+    void refreshDynamicRules().catch(() => {});
+    engine = null;
+    enginePromise = null;
+    void ensureEngine().catch(() => {});
+  }
 });
 
 // --- messaging ----------------------------------------------------------------
@@ -850,29 +939,59 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: false });
           return;
         }
-        const host = hostOf(msg.url || '');
+        const frameUrl = msg.url || '';
+        const host = hostOf(frameUrl);
         if (await isSiteAllowed(host)) {
-          sendResponse({ ok: true, count: 0 });
+          sendResponse({ ok: true, count: 0, procedural: [] });
           return;
         }
-        const res = await cosmeticResources(msg.url || '');
-        if (res.generichide || !Array.isArray(msg.classes) || !Array.isArray(msg.ids)) {
-          sendResponse({ ok: true, count: 0 });
-          return;
+        const res = await cosmeticResources(frameUrl);
+        // Site-specific hide selectors + procedural actions for THIS frame's
+        // URL, injected from the content script's own document_start ask:
+        // insertCSS is scoped to sender.frameId (the NEW document), so it
+        // cannot race the tabs.onUpdated('loading') document swap on refresh.
+        const selectors = Array.from(res.hide_selectors || []);
+        const procedural = Array.isArray(res.procedural_actions) ? res.procedural_actions : [];
+        if (!res.generichide && Array.isArray(msg.classes) && Array.isArray(msg.ids)) {
+          try {
+            const generic = JSON.parse(
+              engine.hidden_class_id_selectors(
+                JSON.stringify(msg.classes),
+                JSON.stringify(msg.ids),
+                JSON.stringify(Array.from(res.exceptions || []))
+              )
+            );
+            if (Array.isArray(generic)) selectors.push(...generic);
+          } catch (_) {}
         }
-        const selectors = JSON.parse(
-          engine.hidden_class_id_selectors(
-            JSON.stringify(msg.classes),
-            JSON.stringify(msg.ids),
-            JSON.stringify(Array.from(res.exceptions || []))
-          )
-        );
-        if (selectors && selectors.length) {
+        const userHide = await getUserHide();
+        if (Array.isArray(userHide[host])) selectors.push(...userHide[host]);
+        if (selectors.length) {
           const target = { tabId: sender.tab.id };
           if (typeof sender.frameId === 'number') target.frameIds = [sender.frameId];
           await chrome.scripting.insertCSS({ target, css: cssFromSelectors(selectors) });
+          // Fast-path cache for the content script (document_start apply
+          // before first paint without waiting for this SW to wake again).
+          // One storage key per host: see cosmetic_cache.js.
+          if (typeof sender.frameId !== 'number' || sender.frameId === 0) {
+            try {
+              const k = cosmeticCacheKey(host);
+              const now = Date.now();
+              const prevEntry = (await storageGet(k))[k] || null;
+              const entry = buildCosmeticEntry(prevEntry, { selectors, procedural }, now);
+              if (entry) {
+                await storageSet({ [k]: entry });
+                const idx = (await storageGet(COSMETIC_CACHE_INDEX_KEY))[COSMETIC_CACHE_INDEX_KEY] || {};
+                const { index, evicted } = pruneHostIndex(idx, host, now);
+                await storageSet({ [COSMETIC_CACHE_INDEX_KEY]: index });
+                for (const h of evicted) {
+                  try { chrome.storage.local.remove(cosmeticCacheKey(h)); } catch (_) {}
+                }
+              }
+            } catch (_) {}
+          }
         }
-        sendResponse({ ok: true, count: selectors ? selectors.length : 0 });
+        sendResponse({ ok: true, count: selectors.length, procedural });
       } catch (e) {
         sendResponse({ ok: false, error: String(e && e.message) });
       }

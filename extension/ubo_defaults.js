@@ -45,6 +45,19 @@ export function canonicalizeListUrl(u) {
       if (rel.startsWith('filters/')) return UASSETS_RAW + rel + x.search;
       if (THIRDPARTIES_RAW[rel]) return UASSETS_RAW + THIRDPARTIES_RAW[rel] + x.search;
     }
+    // Peter Lowe's list: uBO's assets.json points at the hosts-file format
+    // (hostformat=hosts), which is not Adblock-Plus syntax (no `||`, no `##`,
+    // no `! ` comments) — looksLikeList() rejects it as "unexpected list
+    // content" and the engine/DNR builder would get no rules from it. The
+    // same upstream serves the ABP-format list at hostformat=adblockplus
+    // (verified live: 200, 71 012 B, starts with "[Adblock Plus 1.1]", the
+    // same URL build.sh uses for the static DNR rulesets).
+    if (x.hostname === 'pgl.yoyo.org' && x.pathname === '/adservers/serverlist.php') {
+      x.searchParams.set('hostformat', 'adblockplus');
+      x.searchParams.set('showintro', '0');
+      x.searchParams.set('mimetype', 'plaintext');
+      return x.toString();
+    }
   } catch (_) {}
   return u;
 }
@@ -54,6 +67,14 @@ export function canonicalizeListUrl(u) {
 export const STATIC_EXTRAS = [
   { name: 'AdGuard Russian', url: 'https://filters.adtidy.org/extension/ublock/filters/1.txt' },
   { name: 'AdGuard Base', url: 'https://filters.adtidy.org/extension/ublock/filters/2.txt' },
+  // AdGuard Popups (Annoyances/Popups section) carries the published
+  // "Anti-adblock - Yandex direct" rules (Yandex.Pogoda Money blocks, Maps,
+  // Images, Video, search promos, ya.ru feed) as :matches-path procedural
+  // filters — policy-driven, no per-site selectors in our code. Verified live:
+  // filters/19.txt contains yandex.*##:matches-path(/pogoda|hava/)
+  // div[class^="MainPage_topBlockWithMoney_"] (and the AppForecastMoney /
+  // AppMoney / Maps / Images / Video rules).
+  { name: 'AdGuard Popups', url: 'https://filters.adtidy.org/extension/ublock/filters/19.txt' },
 ];
 export function isAllowedListUrl(u) {
   try {

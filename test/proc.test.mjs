@@ -40,6 +40,14 @@ ok(r5 && r5.action.type === 'remove-class', 'remove-class compiles');
 const r6 = lib.compileRule({ selector: [{ type: 'css-selector', arg: 'div' }], action: { type: 'style', arg: 'display:none!important' } });
 ok(r6 && r6.action.type === 'style' && r6.action.decls[0][0] === 'display', 'style action allowed for safe decl');
 
+// matches-path (uBO :matches-path): plain text or /regex/flags literal
+const r7 = lib.compileRule({ selector: [{ type: 'matches-path', arg: '/video' }, { type: 'css-selector', arg: 'div' }] });
+ok(r7 && r7.steps[0].type === 'matches-path' && r7.steps[0].arg === '/video', 'matches-path plain compiles');
+const r8 = lib.compileRule({ selector: [{ type: 'matches-path', arg: '/^\\/$/' }, { type: 'css-selector', arg: 'div' }] });
+ok(r8 && r8.steps[0].type === 'matches-path', 'matches-path regex literal compiles');
+const r9 = lib.compileRule({ selector: [{ type: 'matches-path', arg: '/(maps|navi)/' }, { type: 'css-selector', arg: 'div' }] });
+ok(r9 && r9.steps.length === 2, 'matches-path alternation regex compiles');
+
 // --- rejected inputs ---------------------------------------------------------
 const reject = [
   ['unsupported step', { selector: [{ type: 'css-selector', arg: 'div' }, { type: 'matches-css', arg: 'display: block' }] }],
@@ -56,6 +64,9 @@ const reject = [
   ['upward 99', { selector: [{ type: 'css-selector', arg: 'div' }, { type: 'upward', arg: '99' }] }],
   ['upward non-int', { selector: [{ type: 'css-selector', arg: 'div' }, { type: 'upward', arg: '2;x' }] }],
   ['control char in xpath', { selector: [{ type: 'xpath', arg: '//div\u0000' }] }],
+  ['empty matches-path', { selector: [{ type: 'matches-path', arg: '' }, { type: 'css-selector', arg: 'div' }] }],
+  ['bad matches-path regex', { selector: [{ type: 'matches-path', arg: '/(/' }, { type: 'css-selector', arg: 'div' }] }],
+  ['control char in matches-path', { selector: [{ type: 'matches-path', arg: '/a\u0000' }, { type: 'css-selector', arg: 'div' }] }],
   ['overlong has-text', { selector: [{ type: 'css-selector', arg: 'div' }, { type: 'has-text', arg: 'a'.repeat(501) }] }],
   ['big xpath', { selector: [{ type: 'xpath', arg: '/' + 'a'.repeat(600) }] }],
   ['empty selector list', { selector: [] }],
@@ -68,5 +79,17 @@ for (const [name, raw] of reject) ok(lib.compileRule(raw) === null, 'rejected: '
 // compileRules filters without throwing and caps count
 const many = lib.compileRules(Array(2500).fill(JSON.stringify({ selector: [{ type: 'css-selector', arg: 'div' }] })));
 ok(many.length === 2000, 'compileRules cap 2000, got ' + many.length);
+
+// matchesPath: uBO :matches-path semantics (pathname + search)
+ok(lib.matchesPath('/video', '/video/123') === true, 'plain text substring matches');
+ok(lib.matchesPath('/video', '/') === false, 'plain text does not match root');
+ok(lib.matchesPath('/^\\/$/', '/') === true, 'regex literal /^\\/$/ matches root');
+ok(lib.matchesPath('/^\\/$/', '/video') === false, 'regex literal /^\\/$/ rejects subpage');
+ok(lib.matchesPath('/(maps|navi)/', '/maps/msk') === true, 'regex alternation matches');
+ok(lib.matchesPath('a.b', '/x/a.b') === true, 'plain text with dot is literal (matches)');
+ok(lib.matchesPath('a.b', '/x/axb') === false, 'plain text with dot is literal (no regex)');
+ok(lib.matchesPath('/q', '/search?q=1') === false, 'matches pathname+search only');
+ok(lib.matchesPath('/search', '/search?q=1') === true, 'pathname match with query present');
+ok(lib.matchesPath('/(/', '/') === false, 'invalid regex returns false');
 
 console.log('PROC TESTS OK (' + n + ' assertions)');
