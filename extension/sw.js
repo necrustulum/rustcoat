@@ -1093,6 +1093,63 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === 'toneSample') {
+    // Adaptive picker lens over photos / gradients / video: the content script
+    // cannot read pixels of a cross-origin image, so it asks here; the SW grabs
+    // the visible tab once (captureVisibleTab is allowed by <all_urls>) and
+    // averages a small grid of the hovered element's rect, skipping cells that
+    // are covered by the lens itself (msg.avoid = lens rect in CSS px).
+    void (async () => {
+      try {
+        if (!sender.tab || sender.tab.windowId == null) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const dataUrl = await chrome.tabs.captureVisibleTab(sender.tab.windowId, { format: 'png' });
+        const blob = await (await fetch(dataUrl)).blob();
+        const bmp = await createImageBitmap(blob);
+        const dpr = Number.isFinite(msg.dpr) && msg.dpr > 0 ? msg.dpr : 1;
+        const r = msg.rect || {};
+        const sx = Math.max(0, Math.round((r.x || 0) * dpr));
+        const sy = Math.max(0, Math.round((r.y || 0) * dpr));
+        const sw = Math.min(bmp.width - sx, Math.max(1, Math.round((r.w || 1) * dpr)));
+        const sh = Math.min(bmp.height - sy, Math.max(1, Math.round((r.h || 1) * dpr)));
+        if (sw < 2 || sh < 2) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const N = 16;
+        const c = new OffscreenCanvas(N, N);
+        const ctx = c.getContext('2d');
+        ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, N, N);
+        const d = ctx.getImageData(0, 0, N, N).data;
+        const av = msg.avoid || null;
+        const ax0 = av ? ((av.x || 0) * dpr - sx) / sw * N : -1;
+        const ay0 = av ? ((av.y || 0) * dpr - sy) / sh * N : -1;
+        const ax1 = av ? ((av.x + av.w) * dpr - sx) / sw * N : -1;
+        const ay1 = av ? ((av.y + av.h) * dpr - sy) / sh * N : -1;
+        let R = 0, G = 0, B = 0, n = 0;
+        for (let j = 0; j < N; j++) {
+          for (let i = 0; i < N; i++) {
+            if (av && i >= ax0 - 0.5 && i <= ax1 + 0.5 && j >= ay0 - 0.5 && j <= ay1 + 0.5 && (ay1 - ay0) * (ax1 - ax0) < 0.75 * N * N) continue;
+            const k = (j * N + i) * 4;
+            R += d[k]; G += d[k + 1]; B += d[k + 2]; n++;
+          }
+        }
+        if (!n) {
+          sendResponse({ ok: false });
+          return;
+        }
+        R /= n; G /= n; B /= n;
+        const lum = (0.2126 * R + 0.7152 * G + 0.0722 * B) / 255;
+        sendResponse({ ok: true, lum, rgb: [Math.round(R), Math.round(G), Math.round(B)] });
+      } catch (e) {
+        sendResponse({ ok: false, error: String((e && e.message) || e) });
+      }
+    })();
+    return true;
+  }
+
   if (msg.type === 'getState') {
     getState().then(sendResponse).catch((e) => sendResponse({ error: String(e && e.message) }));
     return true;

@@ -146,23 +146,24 @@
     .lens::after {
       content: ""; position: absolute; inset: 0; border-radius: inherit;
       pointer-events: none;
-      background: rgba(255, 255, 255, var(--lens-dodge, 0.30));
+      background-color: rgba(255, 255, 255, var(--lens-dodge, 0.30));
       mix-blend-mode: difference;
+      transition: background-color 240ms ease;
     }
     /* Adaptive warm tint: JS class from the element's flat background colour
        (bgTone); on a light surface the orange-rust scrim is stronger/darker,
        on a dark surface the amber fill is lighter. */
     .lens.on-light {
-      --lens-fill: rgba(170, 72, 18, 0.40);
-      --lens-dodge: 0.22;
+      --lens-fill: rgba(92, 38, 10, 0.46);
+      --lens-dodge: 0.12;
       --lens-border: rgba(255, 255, 255, 0.88);
       --lens-spec: rgba(255, 255, 255, 0.95);
       --lens-rim: rgba(96, 38, 12, 0.26);
       --lens-shadow: 0 2px 10px rgba(96, 38, 12, 0.30);
     }
     .lens.on-dark {
-      --lens-fill: rgba(255, 158, 92, 0.28);
-      --lens-dodge: 0.30;
+      --lens-fill: rgba(255, 176, 110, 0.32);
+      --lens-dodge: 0.34;
       --lens-border: rgba(255, 224, 200, 0.62);
       --lens-spec: rgba(255, 244, 234, 0.9);
       --lens-rim: rgba(255, 196, 156, 0.24);
@@ -418,18 +419,23 @@
     }
   }
 
-  // Adaptive glass tone: find the first ancestor (incl. the element) with an
-  // opaque-ish background-color and classify it by perceived luminance
-  // (0.2126 R + 0.7152 G + 0.0722 B, sRGB 0..1). Light surface -> the lens
-  // takes the darker orange-rust scrim (.on-light); dark surface -> the lighter
-  // warm amber glass (.on-dark). If only a background-image is found or no
-  // background at all, fall back to prefers-color-scheme. Runs only on
-  // retarget (hover change), never per animation frame.
+  // Adaptive glass tone: flat backgrounds give an exact answer from the
+  // ancestor chain (first background-color with alpha >= 0.35, classified by
+  // 0.2126 R + 0.7152 G + 0.0722 B against 0.42). Elements showing a photo /
+  // gradient / video (img, picture, video, canvas, background-image) cannot
+  // be judged from CSS — the content script may not read cross-origin pixels —
+  // so they ask the SW to sample the rendered tab (toneSample message:
+  // captureVisibleTab + OffscreenCanvas average of the element rect, lens
+  // cells masked out) and refine the class when the answer arrives; the CSS
+  // transitions make that refinement smooth. Runs only on retarget.
   function bgTone(el) {
     try {
       let sawImage = false;
-      const darkMQ = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+      const schemeDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const scheme = schemeDark ? 'dark' : 'light';
       for (let n = el, i = 0; n && n.nodeType === 1 && i < 12; i++, n = n.parentElement) {
+        const tn = n.tagName;
+        if (tn === 'IMG' || tn === 'VIDEO' || tn === 'CANVAS' || tn === 'PICTURE' || tn === 'IFRAME') sawImage = true;
         const cs = getComputedStyle(n);
         if (cs.backgroundImage && cs.backgroundImage !== 'none') sawImage = true;
         const bg = cs.backgroundColor;
@@ -438,24 +444,76 @@
           const p = m[1].split(',').map(Number);
           const a = p.length > 3 ? p[3] : 1;
           if (a >= 0.35) {
+            if (sawImage) return { tone: scheme, sample: true };
             const lum = (0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]) / 255;
-            // an image behind a translucent flat colour: trust the scheme
-            if (sawImage && a < 0.85) return darkMQ && darkMQ.matches ? 'dark' : 'light';
-            return lum < 0.42 ? 'dark' : 'light';
+            return { tone: lum < 0.42 ? 'dark' : 'light', sample: false };
           }
         }
         if (n === document.body || n === document.documentElement) break;
       }
-      return darkMQ && darkMQ.matches ? 'dark' : 'light';
+      return { tone: scheme, sample: sawImage };
     } catch (_) {
-      return 'dark';
+      return { tone: 'dark', sample: false };
     }
   }
 
-  function applyTone(el) {
-    const tone = bgTone(el);
+  const toneCache = new WeakMap();
+  let toneToken = 0;
+  let toneTimer = 0;
+  let toneBusy = false;
+  let toneLastAt = 0;
+  function setLensTone(tone) {
     lens.classList.toggle('on-light', tone === 'light');
     lens.classList.toggle('on-dark', tone === 'dark');
+  }
+  // captureVisibleTab is quota-limited (2 calls/sec): one request in flight,
+  // at least ~0.5 s between captures; stale requests are dropped by token.
+  function sampleTone(el, token) {
+    if (token !== toneToken || currentEl !== el || !alive) return;
+    if (toneBusy || Date.now() - toneLastAt < 520) {
+      toneTimer = setTimeout(() => sampleTone(el, token), 120);
+      return;
+    }
+    const r = rectOf(el);
+    if (!r) return;
+    const lr = rectOf(lens) || { left: 0, top: 0, width: 0, height: 0 };
+    toneBusy = true;
+    toneLastAt = Date.now();
+    send({
+      type: 'toneSample',
+      rect: { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height },
+      dpr: window.devicePixelRatio || 1,
+      avoid: { x: lr.left + scrollX, y: lr.top + scrollY, w: lr.width, h: lr.height },
+    }).then((resp) => {
+      toneBusy = false;
+      if (token !== toneToken || currentEl !== el) return;
+      if (resp && resp.ok && Number.isFinite(resp.lum)) {
+        const tone = resp.lum < 0.42 ? 'dark' : 'light';
+        toneCache.set(el, tone);
+        setLensTone(tone);
+      } else {
+        // quota / capture error: retry once later, keep the provisional tone
+        toneTimer = setTimeout(() => sampleTone(el, token), 900);
+      }
+    }, () => {
+      toneBusy = false;
+    });
+  }
+  function applyTone(el) {
+    const cached = toneCache.get(el);
+    if (cached) {
+      setLensTone(cached);
+      return;
+    }
+    const info = bgTone(el);
+    setLensTone(info.tone);
+    if (!info.sample) {
+      toneCache.set(el, info.tone);
+      return;
+    }
+    const token = ++toneToken;
+    if (toneTimer) clearTimeout(toneTimer);
+    toneTimer = setTimeout(() => sampleTone(el, token), 90);
   }
 
   function retarget(el) {
@@ -785,6 +843,8 @@
     alive = false;
     cancelAnimationFrame(raf);
     if (toastTimer) clearTimeout(toastTimer);
+    if (toneTimer) clearTimeout(toneTimer);
+    toneToken++;
     window.removeEventListener('mousemove', onMove, true);
     window.removeEventListener('click', onClick, true);
     window.removeEventListener('keydown', onKey, true);
