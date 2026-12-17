@@ -8,8 +8,10 @@
 (function (root) {
   'use strict';
 
-  // Same character whitelist as sanitize.js SAFE_SELECTOR_RE.
-  const SAFE_SELECTOR_RE = /^[\p{L}\p{N}_#.*:\[\]=~^$|(),'"!+>\-\s]+$/u;
+  // Same character whitelist as sanitize.js SAFE_SELECTOR_RE ('@' and '/' for
+  // attribute selectors like [data-apiary-widget-name="@monetize/HeroShowcase"],
+  // at-rules / CSS comments denied explicitly).
+  const SAFE_SELECTOR_RE = /^[\p{L}\p{N}_#.*:\[\]=~^$|(),'"!+>\-\s@/]+$/u;
   const MAX_SELECTOR = 1000;
   const MAX_TEXT = 500;
   const MAX_XPATH = 512;
@@ -31,6 +33,7 @@
     if (typeof sel !== 'string') return false;
     const s = sel.trim();
     if (!s || s.length > MAX_SELECTOR) return false;
+    if (/^@/.test(s) || s.includes('/*') || s.includes('*/')) return false;
     if (!SAFE_SELECTOR_RE.test(s)) return false;
     if (/url\s*\(|expression\s*\(|javascript:/i.test(s)) return false;
     return true;

@@ -19,6 +19,7 @@ import { runScriptlets } from './scriptlet_runner.js';
 import { quorumCheck, quorumVerdict, QUORUM_GRACE_MS } from './quorum.js';
 import { COSMETIC_CACHE_INDEX_KEY, cosmeticCacheKey, buildCosmeticEntry, pruneHostIndex } from './cosmetic_cache.js';
 import { verifySignedManifest, acceptManifestVersion } from './signed_manifest.js';
+import { builtinSelectorsFor } from './builtin_rules.js';
 
 const FALLBACK_LIST_SOURCES = [
   { name: 'EasyList', url: 'https://easylist.to/easylist/easylist.txt' },
@@ -875,6 +876,9 @@ async function applyCosmeticToTab(tabId, url) {
       selectors.push(...Array.from(res.hide_selectors || []));
       if (Array.isArray(res.procedural_actions)) procedural = res.procedural_actions;
     } catch (_) {}
+    // Built-in selectors for hosts whose markup outran the published lists
+    // (extension/builtin_rules.js).
+    selectors.push(...builtinSelectorsFor(host));
     // User hide rules (picker) are NOT injected here: the content script owns
     // <style data-abrs-userhide> built from chrome.storage.local (perm + temp
     // with until > now), so deleting a rule un-hides the element instantly.
@@ -1039,6 +1043,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         // insertCSS is scoped to sender.frameId (the NEW document), so it
         // cannot race the tabs.onUpdated('loading') document swap on refresh.
         const selectors = Array.from(res.hide_selectors || []);
+        selectors.push(...builtinSelectorsFor(host));
         const procedural = Array.isArray(res.procedural_actions) ? res.procedural_actions : [];
         if (!res.generichide && Array.isArray(msg.classes) && Array.isArray(msg.ids)) {
           try {

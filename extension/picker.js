@@ -95,7 +95,8 @@
       --badge-bg: rgba(0, 0, 0, 0.06); --badge-temp: rgba(183, 65, 14, 0.12); --badge-temp-fg: #8a3209;
       --danger: #d70015; --danger-bg: rgba(215, 0, 21, 0.10);
       --icon-bg: rgba(183, 65, 14, 0.12); --chip-bg: rgba(250, 250, 252, 0.80);
-      --lens-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.05) 100%);
+      --lens-fill: rgba(160, 74, 24, 0.22);
+      --lens-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.02) 100%);
       --lens-border: rgba(255, 255, 255, 0.72);
       --lens-spec: rgba(255, 255, 255, 0.9);
       --lens-rim: rgba(255, 255, 255, 0.28);
@@ -112,10 +113,10 @@
         --badge-bg: rgba(255, 255, 255, 0.10); --badge-temp: rgba(224, 101, 42, 0.22); --badge-temp-fg: #f2a57a;
         --danger: #ff453a; --danger-bg: rgba(255, 69, 58, 0.16);
         --icon-bg: rgba(224, 101, 42, 0.20); --chip-bg: rgba(28, 28, 30, 0.72);
-        --lens-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.03) 100%);
-        --lens-border: rgba(255, 255, 255, 0.42);
-        --lens-spec: rgba(255, 255, 255, 0.55);
-        --lens-rim: rgba(255, 255, 255, 0.14);
+        --lens-fill: rgba(255, 164, 102, 0.20);
+        --lens-border: rgba(255, 224, 200, 0.62);
+        --lens-spec: rgba(255, 244, 234, 0.9);
+        --lens-rim: rgba(255, 196, 156, 0.24);
         --lens-shadow: 0 2px 12px rgba(0, 0, 0, 0.32);
       }
     }
@@ -127,13 +128,32 @@
     .lens {
       position: absolute; left: 0; top: 0; box-sizing: border-box;
       border-radius: 12px; pointer-events: none; opacity: 0;
-      background: var(--lens-bg);
+      background-color: var(--lens-fill);
+      background-image: var(--lens-sheen);
       border: 1.5px solid var(--lens-border);
       box-shadow: inset 0 1px 0 var(--lens-spec), inset 0 0 0 1px var(--lens-rim),
         inset 0 -1px 0 rgba(0, 0, 0, 0.07), var(--lens-shadow);
       contain: layout paint style;
       will-change: transform, opacity;
-      transition: opacity 140ms ease, border-color 160ms ease;
+      transition: opacity 140ms ease, background-color 240ms ease, border-color 240ms ease, box-shadow 240ms ease;
+    }
+    /* Adaptive glass: the lens picks its tone from the luminance of the
+       element's real background (computed in JS on retarget, see bgTone()):
+       on a light surface it darkens (orange-rust scrim), on a dark surface it
+       lightens (warm amber tint). Colors transition smoothly. */
+    .lens.on-light {
+      --lens-fill: rgba(158, 70, 22, 0.26);
+      --lens-border: rgba(255, 255, 255, 0.88);
+      --lens-spec: rgba(255, 255, 255, 0.95);
+      --lens-rim: rgba(96, 38, 12, 0.26);
+      --lens-shadow: 0 2px 10px rgba(96, 38, 12, 0.30);
+    }
+    .lens.on-dark {
+      --lens-fill: rgba(255, 164, 102, 0.20);
+      --lens-border: rgba(255, 224, 200, 0.62);
+      --lens-spec: rgba(255, 244, 234, 0.9);
+      --lens-rim: rgba(255, 196, 156, 0.24);
+      --lens-shadow: 0 2px 12px rgba(0, 0, 0, 0.34);
     }
     .lens.locked {
       border-color: var(--accent);
@@ -385,6 +405,46 @@
     }
   }
 
+  // Adaptive glass tone: find the first ancestor (incl. the element) with an
+  // opaque-ish background-color and classify it by perceived luminance
+  // (0.2126 R + 0.7152 G + 0.0722 B, sRGB 0..1). Light surface -> the lens
+  // takes the darker orange-rust scrim (.on-light); dark surface -> the lighter
+  // warm amber glass (.on-dark). If only a background-image is found or no
+  // background at all, fall back to prefers-color-scheme. Runs only on
+  // retarget (hover change), never per animation frame.
+  function bgTone(el) {
+    try {
+      let sawImage = false;
+      const darkMQ = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+      for (let n = el, i = 0; n && n.nodeType === 1 && i < 12; i++, n = n.parentElement) {
+        const cs = getComputedStyle(n);
+        if (cs.backgroundImage && cs.backgroundImage !== 'none') sawImage = true;
+        const bg = cs.backgroundColor;
+        const m = bg && bg.match(/rgba?\(([^)]+)\)/);
+        if (m) {
+          const p = m[1].split(',').map(Number);
+          const a = p.length > 3 ? p[3] : 1;
+          if (a >= 0.35) {
+            const lum = (0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]) / 255;
+            // an image behind a translucent flat colour: trust the scheme
+            if (sawImage && a < 0.85) return darkMQ && darkMQ.matches ? 'dark' : 'light';
+            return lum < 0.42 ? 'dark' : 'light';
+          }
+        }
+        if (n === document.body || n === document.documentElement) break;
+      }
+      return darkMQ && darkMQ.matches ? 'dark' : 'light';
+    } catch (_) {
+      return 'dark';
+    }
+  }
+
+  function applyTone(el) {
+    const tone = bgTone(el);
+    lens.classList.toggle('on-light', tone === 'light');
+    lens.classList.toggle('on-dark', tone === 'dark');
+  }
+
   function retarget(el) {
     if (!el || el.nodeType !== 1 || el === document.documentElement || el === document.body) return false;
     if (el === currentEl) return true;
@@ -392,6 +452,7 @@
     if (!r) return false;
     currentEl = el;
     currentSel = '';
+    applyTone(el);
     if (RM) {
       springs.x.snap(r.left);
       springs.y.snap(r.top);

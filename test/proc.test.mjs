@@ -14,9 +14,9 @@ const ok = (cond, msg) => {
 };
 
 // --- selector whitelist matches sanitize.js on shared vectors ---------------
-const GOOD = ['div', '.ad-banner', '#main .ads:not(.keep)', 'p:has(> a[href])', '[data-ad="1"]'];
+const GOOD = ['div', '.ad-banner', '#main .ads:not(.keep)', 'p:has(> a[href])', '[data-ad="1"]', 'div[data-apiary-widget-name="@monetize/HeroShowcase"]', 'a[href^="/promo"]'];
 const BAD = ['', '.ad}', 'a { background: url(//evil/x) }', '.a; body{color:red}', 'a\\62 c',
-  '@import "x"', 'a[href^="javascript:alert(1)"]', '.a{', 'a,b{}'];
+  '@import "x"', 'a[href^="javascript:alert(1)"]', '.a{', 'a,b{}', '.x /*', 'a */ b'];
 for (const s of GOOD) ok(lib.isSafeSelector(s) === sanitizeIsSafe(s), 'good parity: ' + s);
 for (const s of BAD) ok(lib.isSafeSelector(s) === sanitizeIsSafe(s), 'bad parity: ' + s);
 ok(lib.isSafeSelector('x'.repeat(1001)) === false, 'overlong selector rejected');

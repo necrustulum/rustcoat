@@ -96,7 +96,7 @@ function regexMemoryEstimate(pattern) {
 const manifest = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'), 'utf8'));
 if (manifest.manifest_version !== 3) fail('manifest_version must be 3');
 for (const f of ['sw.js', 'popup.html', 'popup.css', 'popup.js', 'content.js', 'picker.js',
-  'blocked.html', 'blocked.js', 'i18n.js', 'pkg/oxid.js', 'pkg/oxid_bg.wasm',
+  'blocked.html', 'blocked.js', 'i18n.js', 'builtin_rules.js', 'pkg/oxid.js', 'pkg/oxid_bg.wasm',
   '_locales/en/messages.json', '_locales/ru/messages.json',
   'icons/icon16.png', 'icons/icon32.png', 'icons/icon48.png', 'icons/icon128.png',
   'redirect/noop.js', 'redirect/noop.txt', 'redirect/noop.json', 'redirect/noop.html',
@@ -251,9 +251,10 @@ if (fragment.length !== rr.length) fail('rule_resources.json count mismatch');
 
 // Selector sanitizer tests: filter lists / picker are untrusted input.
 const sanitize = await import(pathToFileURL(path.join(ext, 'sanitize.js')).href);
-const good = ['##.ad', '.ad-banner', 'div > a[href^="x"]', '#main .ads:not(.keep)', 'a:has(> img)', "[data-ad='1']"];
+const good = ['##.ad', '.ad-banner', 'div > a[href^="x"]', '#main .ads:not(.keep)', 'a:has(> img)', "[data-ad='1']",
+  'div[data-apiary-widget-name="@monetize/HeroShowcase"]', 'a[href^="/promo"]'];
 const bad = ['', '.ad}', 'a { background: url(//evil/x) }', '.a; body{color:red}', 'a\\62 c', '@import "x"',
-  'a[href^="javascript:alert(1)"]', 'x'.repeat(1001), '.a{', 'a,b{}'];
+  'a[href^="javascript:alert(1)"]', 'x'.repeat(1001), '.a{', 'a,b{}', '.x /*', 'a */ b'];
 for (const s of good) {
   if (!sanitize.isSafeSelector(s)) fail('sanitizer rejected good selector: ' + s);
 }
