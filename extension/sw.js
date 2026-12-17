@@ -198,6 +198,21 @@ async function fetchText(url, maxBytes = DNR_FETCH_MAX_BYTES) {
 
 async function resolveListSources() {
   if (listSources) return listSources;
+  // Stored sources (from the last successful resolve) win over a fresh
+  // uBO assets.json fetch: the popup asks getState right after an SW wake
+  // (idle timeout / extension reload / a toggle), and reading storage is
+  // instant and keeps the same 12-list set; a network fetch there made the
+  // popup show the 8-list FALLBACK set until the next page load, and also
+  // re-derived the set from uBO assets mid-session.
+  try {
+    const stored = (await storageGet(LIST_SOURCES_KEY))[LIST_SOURCES_KEY];
+    if (stored && Array.isArray(stored.sources) && stored.sources.length) {
+      // stored sources may predate a canonicalizeListUrl rule (e.g. the pgl
+      // hosts-format URL) — apply it on read too so an old cache heals.
+      listSources = stored.sources.map((s) => Object.assign({}, s, { url: canonicalizeListUrl(s.url) }));
+      return listSources;
+    }
+  } catch (_) {}
   try {
     const text = await fetchText(UBO_ASSETS_URL, 512 * 1024);
     const picked = pickDefaultAssets(JSON.parse(text));
@@ -209,15 +224,6 @@ async function resolveListSources() {
   } catch (e) {
     console.warn('uBO assets fetch failed', e && e.message);
   }
-  try {
-    const stored = (await storageGet(LIST_SOURCES_KEY))[LIST_SOURCES_KEY];
-    if (stored && Array.isArray(stored.sources) && stored.sources.length) {
-      // stored sources may predate a canonicalizeListUrl rule (e.g. the pgl
-      // hosts-format URL) — apply it on read too so an old cache heals.
-      listSources = stored.sources.map((s) => Object.assign({}, s, { url: canonicalizeListUrl(s.url) }));
-      return listSources;
-    }
-  } catch (_) {}
   listSources = FALLBACK_LIST_SOURCES;
   return listSources;
 }
@@ -940,17 +946,25 @@ async function getState() {
   } catch (_) {}
   const manifest = chrome.runtime.getManifest();
   const rr = (manifest.declarative_net_request && manifest.declarative_net_request.rule_resources) || [];
+  // Popup opens right after an SW wake: use the persisted source list (and
+  // the last built lists meta) so "Списки" shows the real 12 sources, not the
+  // 8-entry FALLBACK set, before any page load wakes the engine.
+  const meta = s[LIST_META_KEY] || null;
+  let srcs = listSources;
+  if (!srcs) {
+    try { srcs = await resolveListSources(); } catch (_) { srcs = null; }
+  }
   return {
     ready: !!engine,
     wasmVersion: wasmReady ? engine_version() : null,
     adblockVersion: wasmAdblockVersion || null,
     engineMs,
     lists: {
-      count: listsMeta.count,
-      chars: listsMeta.chars,
-      sources: (listSources || FALLBACK_LIST_SOURCES).map((l) => l.name),
+      count: listsMeta.count || (meta && meta.lists) || 0,
+      chars: listsMeta.chars || (meta && meta.bytes) || 0,
+      sources: (srcs || FALLBACK_LIST_SOURCES).map((l) => l.name),
       scriptlets: scriptletRules.length,
-      meta: s[LIST_META_KEY] || null,
+      meta,
     },
     networkEnabled: enabled.length > 0,
     cosmeticEnabled: s.cosmeticEnabled !== false,

@@ -255,6 +255,12 @@ build.sh                       полная пересборка + тесты
 - Проверка: `node`-скрипт с CFT headless (`--lang=en` и `--lang=ru`, `--load-extension`): SW регистрируется (`sw=ok`), попап в en показывает "Protection / Network blocking / …", в ru — русские строки, подстановки `$1/$2` работают (`declarativeNetRequest · 3/12 rulesets`, `временно · 59 min`).
 - «An unknown error occurred when fetching the script.» (status code 3) — ошибка регистрации service worker, когда старый SW в браузере ещё импортировал удалённый после переименования `./pkg/adblock_wasm.js`; лечится «Обновить» на странице расширения (перечитать sw.js → `./pkg/oxid.js`).
 
+## Списки в попапе не «сбрасываются» после пробуждения SW (v0.7.18)
+
+- Причина: `getState()` возвращал `listSources || FALLBACK_LIST_SOURCES` из памяти SW, а `resolveListSources()` на первом пробуждении (idle-таймаут SW, перезагрузка расширения, переключение тумблера) сначала тянул `assets.json` uBO по сети и только потом читал сохранённое. В окне до ответа сети попап показывал 8-элементный FALLBACK-набор (EasyList, EasyPrivacy, AdGuard Russian, 5×uBlock), затем снова 12 — визуально «список уменьшился / сбросился».
+- Фикс: `resolveListSources()` сначала читает `listSourcesV1` из storage (с `canonicalizeListUrl`), и только если его нет — тянет `assets.json` / берёт FALLBACK; сеть при пробуждении SW больше не нужна. `getState()` при отсутствии in-memory состояния подставляет `lists.count`/`lists.chars` из `listMetaV1` (persisted) и резолвит sources через `resolveListSources()`.
+- Проверка (CFT headless): после записи `listSourcesV1`+`listMetaV1` и перезагрузки попапа — `cosSub: «скрытие элементов · 12 списка»`, в «Списках» 12 строк, `netSub: declarativeNetRequest · 13/13 рулсетов`.
+
 ## E2E-стенд (test/e2e/bench.mjs)
 
 - Запуск: `node test/e2e/bench.mjs` (нужен Chromium: Chrome for Testing / Chrome / Edge / Яндекс Браузер; путь — `--chrome <path>` или `CHROME_PATH`; `--headed` — показать окно; `--seed-dir <dir>` — офлайн-кэш списков; `--json <file>` — отчёт; `--keep-profile` — не удалять профиль).
