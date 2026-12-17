@@ -133,23 +133,36 @@
       border: 1.5px solid var(--lens-border);
       box-shadow: inset 0 1px 0 var(--lens-spec), inset 0 0 0 1px var(--lens-rim),
         inset 0 -1px 0 rgba(0, 0, 0, 0.07), var(--lens-shadow);
-      contain: layout paint style;
       will-change: transform, opacity;
       transition: opacity 140ms ease, background-color 240ms ease, border-color 240ms ease, box-shadow 240ms ease;
     }
-    /* Adaptive glass: the lens picks its tone from the luminance of the
-       element's real background (computed in JS on retarget, see bgTone()):
-       on a light surface it darkens (orange-rust scrim), on a dark surface it
-       lightens (warm amber tint). Colors transition smoothly. */
+    /* Dodge layer — the iPhone home-indicator trick: a translucent white layer
+       with mix-blend-mode: difference flips itself against whatever is behind
+       the lens (lightens dark surfaces, darkens light ones), so the highlight
+       adapts to photos / gradients / video too, without reading pixels or a
+       backdrop-filter. iOS liquid-glass numbers (_UIFlexInteractionGlowSettings
+       in ios27_dsc): dodgeWhiteDark=0.75, dodgeWhiteLight=0.4 — our flat layer
+       uses 0.28 (dark) / 0.32 (light) to stay a subtle rim, not a veil. */
+    .lens::after {
+      content: ""; position: absolute; inset: 0; border-radius: inherit;
+      pointer-events: none;
+      background: rgba(255, 255, 255, var(--lens-dodge, 0.30));
+      mix-blend-mode: difference;
+    }
+    /* Adaptive warm tint: JS class from the element's flat background colour
+       (bgTone); on a light surface the orange-rust scrim is stronger/darker,
+       on a dark surface the amber fill is lighter. */
     .lens.on-light {
-      --lens-fill: rgba(158, 70, 22, 0.26);
+      --lens-fill: rgba(170, 72, 18, 0.40);
+      --lens-dodge: 0.22;
       --lens-border: rgba(255, 255, 255, 0.88);
       --lens-spec: rgba(255, 255, 255, 0.95);
       --lens-rim: rgba(96, 38, 12, 0.26);
       --lens-shadow: 0 2px 10px rgba(96, 38, 12, 0.30);
     }
     .lens.on-dark {
-      --lens-fill: rgba(255, 164, 102, 0.20);
+      --lens-fill: rgba(255, 158, 92, 0.28);
+      --lens-dodge: 0.30;
       --lens-border: rgba(255, 224, 200, 0.62);
       --lens-spec: rgba(255, 244, 234, 0.9);
       --lens-rim: rgba(255, 196, 156, 0.24);
