@@ -16,12 +16,12 @@
 
 ## Как сделать релиз
 
-1. Поднять `version` в `extension/manifest.json` (сейчас `0.7.22`), закоммитить.
+1. Поднять `version` в `extension/manifest.json` (сейчас `0.7.23`), закоммитить.
 2. Поставить тег ровно `v<version>` и запушить его:
 
    ```bash
-   git tag v0.7.22
-   git push origin v0.7.22
+   git tag v0.7.23
+   git push origin v0.7.23
    ```
 
 3. Workflow `Release` на `push tags: v*`:
@@ -66,7 +66,7 @@ Repository → Settings → Variables: `CWS_PUBLISHER_ID`, `CWS_EXTENSION_ID`, `
 - `cargo cyclonedx --format json --manifest-path engine/Cargo.toml --override-filename rustcoat-sbom` — создаёт `engine/rustcoat-sbom.json` (CycloneDX 1.3, 103 КБ на момент проверки).
 - `rustup toolchain install 1.100.1 --profile minimal --no-self-update --component rustfmt,clippy --target wasm32-unknown-unknown` — команда из workflow проверена локально, rc 0.
 
-Границы проверки (честно): сами workflow на GitHub не запускались — пуша/токена здесь нет; проверены YAML через actionlint/zizmor и локальным выполнением тех же команд. Первый прогон `ci.yml`/`security.yml` случится после push. Расширение сейчас `0.7.22` в `extension/manifest.json`, а локальные теги — только `v0.7.10`–`v0.7.12`; для релиза ставьте новый тег `v0.7.22` на текущий коммит (workflow отклонит любой другой тег).
+Границы проверки (честно): на момент написания этого раздела workflow на GitHub не запускались; позже релиз `v0.7.22` прошёл полностью (verify/package/GitHub Release — success, опубликованы ZIP, SBOM, `SHA256SUMS`), затем `v0.7.23` — аналогично. Локальные теги `v0.7.10`–`v0.7.12` — старые; актуальные релизы начинаются с `v0.7.22`. Расширение сейчас `0.7.23` в `extension/manifest.json`; workflow отклонит тег, не равный `v<manifest.version>`.
 
 ## Источники (официальные, получены в этой сессии)
 
