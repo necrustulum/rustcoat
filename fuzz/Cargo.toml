@@ -1,0 +1,21 @@
+[package]
+name = "adblock-rust-extension-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+adblock = { version = "0.13.7", features = ["css-validation"] }
+
+[[bin]]
+name = "parse_rules"
+path = "fuzz_targets/parse_rules.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
