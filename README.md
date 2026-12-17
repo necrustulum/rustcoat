@@ -1,6 +1,8 @@
-# Adblock Rust — MV3-расширение на движке Brave adblock-rust (Rust → WASM)
+# RustCoat — MV3-расширение с движком Oxid (Rust → WASM, на базе Brave adblock-rust)
 
 Расширение для Chromium-браузеров с Manifest V3 (проверено: Яндекс Браузер 26.10.3.836 = Chromium 152, с 26.8.0 в Яндексе остался только MV3 — MV2 отключён).
+
+Названия: **RustCoat** — само расширение (`extension/`, в манифесте `name`/`default_title`, UI попапа, пикер, страница блокировки); **Oxid** — wasm-движок (`engine/`, крейт/пакет `oxid`, артефакты `extension/pkg/oxid.js` + `oxid_bg.wasm`, `engine/pkg-node/oxid.js`). Oxid — обёртка над крейтом Brave `adblock` (adblock-rust 0.13.7, MPL-2.0), атрибуция движка сохранена в лицензионных строках и описании манифеста.
 
 ## Архитектура
 
@@ -9,7 +11,7 @@ MV3 запрещает блокирующий `webRequest.onBeforeRequest`, по
 | Слой | Механизм | Кто делает |
 |---|---|---|
 | Сетевые правила | `declarativeNetRequest`, статические рулсеты `extension/rules/*.json` | `tools/dnr-builder` (Rust) конвертирует ABP/uBO-списки в DNR на этапе сборки |
-| Косметика (скрытие элементов, generic class/id) | `adblock-rust` (WASM) в service worker + `chrome.scripting.insertCSS` | `engine/` (Rust → wasm-bindgen) |
+| Косметика (скрытие элементов, generic class/id) | Oxid — `adblock-rust` (WASM) в service worker + `chrome.scripting.insertCSS` | `engine/` (Rust → wasm-bindgen) |
 
 Движок adblock-rust в рантайме MV3 сетевые запросы блокировать не может (DNR — декларативный), поэтому он отвечает за косметику и парсинг списков, а сетевую блокировку несут DNR-рулсеты, сгенерированные из тех же списков.
 
@@ -17,7 +19,7 @@ MV3 запрещает блокирующий `webRequest.onBeforeRequest`, по
 
 ```
 Cargo.toml                     workspace: engine + tools/dnr-builder
-engine/                        adblock-wasm: wasm-bindgen обёртка над крейтом adblock 0.13.7
+engine/                        Oxid (`oxid`): wasm-bindgen обёртка над крейтом adblock 0.13.7
   src/lib.rs                   Engine::from_rules / check / check_json / url_cosmetic_resources /
                                hidden_class_id_selectors / serialize / deserialize
   pkg-node/                    сборка --target nodejs для smoke-тестов
@@ -30,7 +32,8 @@ extension/                     готовое MV3-расширение (загр
   picker.js                    элемент-пикер (внедряется по кнопке, click -> селектор -> скрытие)
   blocked.html/blocked.js      страница блокировки для $document-правил («Назад» / «Перейти всё равно»)
   redirect/                    noop-ресурсы для $redirect (noop.js/txt/json/html/css, 1x1.gif)
-  pkg/                         wasm-bindgen web-сборка движка
+  pkg/                         wasm-bindgen web-сборка движка (Oxid: oxid.js + oxid_bg.wasm)
+  icons/                       иконки расширения 16/32/48/128 (щит: патина → ржавчина), объявлены в manifest.icons и action.default_icon
   rules/                       dnr-*.json + rule_resources.json + stats.json
 test/smoke.mjs                 node smoke-тест движка на реальных EasyList+EasyPrivacy
 test/validate-extension.mjs    валидация манифеста/рулсетов (структура и ограничения DNR)
@@ -235,7 +238,7 @@ build.sh                       полная пересборка + тесты
 ## Пикер элементов: Liquid Glass-линза, «навсегда / на час», удаление правил (v0.7.14)
 
 - `extension/picker.js` переписан на Shadow DOM оверлей (изолирован от стилей страницы): линза-стекло следует за элементом под курсором на пружинах из iOS 27.2.1 24B156 (`liquidLens.lift`: dampingRatio 0.625 / response 0.27 s; ретаргет сохраняет скорость — движение прерываемое), squash-and-stretch по вектору скорости (`LiquidLens::stretch_vec`: w·(1+0.45·s), h·(1−0.14·s), s = clamp(|v|/v0, 0, 0.85)), каретка-акцент слева (капсула 2.6+1.1·pulse, высота 78 % элемента ≤72 px, pulse-пружина 0.16/0.86 — референс `crates/gui/src/ui/components.rs` debian-image), материалы: стекло blur 3 px / saturate 1.5 / подсветка кромки / внутренняя тень, панель — card-рецепт (blur 26 px, hairline, specular, radius 20), вход панели `cubic-bezier(0.32,1.24,0.62,1)` 500 мс с transform-origin в элементе (glassContainer). Учтены prefers-reduced-motion (без пружин), prefers-contrast, светлая/тёмная схемы. Подсказка-чип с тегом/размерами, Esc/↑ — отмена/родитель.
-- Клик открывает панель: иконка-щит как в попапе/расширении (тот же SVG), селектор, кнопки «Скрыть навсегда» / «Скрыть на 1 час» / «Отмена», список «Правила сайта» с кнопками ✕ (удалить), внизу — пометка лицензий: `Adblock Rust · GPL-3.0-or-later · движок adblock-rust (MPL-2.0)`. После скрытия — тост с «Вернуть» (5 с).
+- Клик открывает панель: иконка-щит как в попапе/расширении (тот же SVG), селектор, кнопки «Скрыть навсегда» / «Скрыть на 1 час» / «Отмена», список «Правила сайта» с кнопками ✕ (удалить), внизу — пометка лицензий: `RustCoat · GPL-3.0-or-later · движок Oxid на adblock-rust (MPL-2.0)`. После скрытия — тост с «Вернуть» (5 с).
 - Модель правил: `extension/user_rules.js` (чистый модуль, 26 assertions): `userHide` = {host: [selector]} (навсегда, прежний формат), `userHideTempV1` = {host: [{selector, until}]} (временно, TTL 1 ч, истёкшие вычищаются при чтении); лимит 300 правил на хост; `addRule/removeRule/listRules/effectiveSelectors/hostsWithRules`.
 - Применение/удаление без перезагрузки: SW больше не вливает userHide в свой insertCSS; контент-скрипт сам рендерит `<style data-abrs-userhide>` из storage (perm + активные temp) на document_start и по `chrome.storage.onChanged` — добавление/удаление правила мгновенно скрывает/возвращает элемент; таймер на ближайший `until` снимает истёкшее временное правило. Кэш-фастпас `cosmeticCacheV1:<host>` теперь содержит только селекторы движка.
 - SW: `pickerResult {selector, mode:'perm'|'temp', ttlMs}` → addRule; `pickerRules`/`pickerDelete`/`userRules`/`userRulesDelete`/`userRulesAll`; записи в diag (`user hide: perm|temp host selector`).

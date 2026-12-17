@@ -1,4 +1,4 @@
-/* Adblock Rust popup — style from debian-image-master.zip:
+/* RustCoat popup — style from debian-image-master.zip:
    crates/gui/src/ui/theme.rs + DESIGN.md (iOS 27.2.1 24B156, Liquid Glass).
    Flat neutral background (dark #1c1c1e / light #ececef), frosted glass cards
    (card_bg white .055 dark / white .72 light, card_border white .09 / black .08,
@@ -22,7 +22,7 @@
   --hover: rgba(0, 0, 0, 0.06);
   --track-off: #c9c9ce;
   --track-on: #2fd159;
-  --accent: #ce0056;
+  --accent: #b7410e;
   --success: #248a3d;
   --danger: #d70015;
   --pill-ok-bg: rgba(36, 138, 61, 0.12);
@@ -127,13 +127,10 @@ body {
   flex: none;
   width: 34px;
   height: 34px;
-  border-radius: var(--radius-md);
   display: grid;
   place-items: center;
-  color: #fff;
-  background: linear-gradient(160deg, #4cd964 0%, #1f8a3a 100%);
-  border: 1px solid var(--border);
 }
+.app-icon img { display: block; width: 34px; height: 34px; }
 
 .title-block {
   flex: 1;
@@ -318,7 +315,7 @@ body {
 }
 
 .switch:focus-visible {
-  outline: 2px solid rgba(206, 0, 86, 0.55);
+  outline: 2px solid rgba(183, 65, 14, 0.55);
   outline-offset: 2px;
 }
 
@@ -592,13 +589,13 @@ body {
   white-space: nowrap;
 }
 .rule-badge.temp {
-  background: rgba(206, 0, 86, 0.1);
+  background: rgba(183, 65, 14, 0.12);
   color: #a30045;
 }
 @media (prefers-color-scheme: dark) {
   .rule-badge.temp {
-    background: rgba(255, 55, 95, 0.18);
-    color: #ff8fa5;
+    background: rgba(224, 101, 42, 0.22);
+    color: #f2a57a;
   }
 }
 .rule-del {

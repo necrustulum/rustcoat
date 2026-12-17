@@ -1,11 +1,12 @@
 [package]
-name = "adblock-wasm"
+name = "oxid"
 version = "0.1.0"
 edition = "2024"
 license = "MPL-2.0"
-description = "wasm-bindgen wrapper around adblock-rust (Brave) for browser extensions"
+description = "Oxid — wasm-bindgen wrapper around adblock-rust (Brave) for browser extensions"
 
 [lib]
+name = "oxid"
 crate-type = ["cdylib"]
 path = "src/lib.rs"
 

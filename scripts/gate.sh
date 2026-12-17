@@ -15,7 +15,7 @@ step "rust fmt"; cargo fmt --all --check
 step "rust check (host)"; cargo check --workspace --all-targets || fail=1
 step "rust clippy (host, -D warnings)"; cargo clippy --workspace --all-targets -- -D warnings || fail=1
 step "rust tests"; cargo test --workspace || fail=1
-step "wasm clippy"; cargo clippy --release --target wasm32-unknown-unknown -p adblock-wasm -- -D warnings || fail=1
+step "wasm clippy"; cargo clippy --release --target wasm32-unknown-unknown -p oxid -- -D warnings || fail=1
 
 step "cargo audit (RustSec)"; if command -v cargo-audit >/dev/null 2>&1; then cargo audit || fail=1; else echo "SKIP: cargo-audit not installed (cargo install cargo-audit --locked)"; fi
 step "cargo deny"; if command -v cargo-deny >/dev/null 2>&1; then cargo deny check || fail=1; else echo "SKIP: cargo-deny not installed (cargo install cargo-deny --locked)"; fi

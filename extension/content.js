@@ -1,4 +1,4 @@
-// Adblock Rust — content script (document_start, all frames).
+// RustCoat — content script (document_start, all frames).
 // 1. Collects classes/ids present on the page and asks the background which
 //    generic cosmetic selectors should be hidden.
 // 2. Receives engine procedural actions (has-text / upward / xpath /

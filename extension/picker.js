@@ -28,7 +28,7 @@
 
   const HOST = typeof location !== 'undefined' ? location.hostname : '';
   const TEMP_TTL_MS = 60 * 60 * 1000;
-  const LICENSE = 'Adblock Rust · GPL-3.0-or-later · движок adblock-rust (MPL-2.0)';
+  const LICENSE = 'RustCoat · GPL-3.0-or-later · движок Oxid на adblock-rust (MPL-2.0)';
   const SHIELD_SVG =
     '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" ' +
     'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -81,31 +81,31 @@
       position: fixed; inset: 0; pointer-events: none;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
       -webkit-font-smoothing: antialiased;
-      --accent: #ce0056; --accent-ink: #ffffff;
-      --tint: rgba(206, 0, 86, 0.20);
+      --accent: #b7410e; --accent-ink: #ffffff;
+      --tint: rgba(183, 65, 14, 0.22);
       --fg: #1d1d1f; --fg-muted: #6e6e73;
       --panel-bg: rgba(250, 250, 252, 0.80); --panel-border: rgba(0, 0, 0, 0.08);
       --panel-spec: rgba(255, 255, 255, 0.85);
       --btn-bg: rgba(118, 118, 128, 0.14); --btn-spec: rgba(255, 255, 255, 0.7);
       --hover: rgba(0, 0, 0, 0.06); --divider: rgba(0, 0, 0, 0.07);
-      --badge-bg: rgba(0, 0, 0, 0.06); --badge-temp: rgba(206, 0, 86, 0.10); --badge-temp-fg: #a30045;
+      --badge-bg: rgba(0, 0, 0, 0.06); --badge-temp: rgba(183, 65, 14, 0.12); --badge-temp-fg: #8a3209;
       --danger: #d70015; --danger-bg: rgba(215, 0, 21, 0.10);
-      --icon-bg: rgba(206, 0, 86, 0.10); --chip-bg: rgba(250, 250, 252, 0.80);
+      --icon-bg: rgba(183, 65, 14, 0.12); --chip-bg: rgba(250, 250, 252, 0.80);
       --lens-bg: rgba(255, 255, 255, 0.10); --lens-border: rgba(255, 255, 255, 0.55);
       --lens-spec: rgba(255, 255, 255, 0.65);
     }
     @media (prefers-color-scheme: dark) {
       .root {
-        --accent: #ff375f; --accent-ink: #ffffff;
-        --tint: rgba(255, 55, 95, 0.32);
+        --accent: #e0652a; --accent-ink: #ffffff;
+        --tint: rgba(224, 101, 42, 0.32);
         --fg: #f5f5f7; --fg-muted: #98989d;
         --panel-bg: rgba(28, 28, 30, 0.72); --panel-border: rgba(255, 255, 255, 0.14);
         --panel-spec: rgba(255, 255, 255, 0.16);
         --btn-bg: rgba(255, 255, 255, 0.10); --btn-spec: rgba(255, 255, 255, 0.10);
         --hover: rgba(255, 255, 255, 0.10); --divider: rgba(255, 255, 255, 0.09);
-        --badge-bg: rgba(255, 255, 255, 0.10); --badge-temp: rgba(255, 55, 95, 0.18); --badge-temp-fg: #ff8fa5;
+        --badge-bg: rgba(255, 255, 255, 0.10); --badge-temp: rgba(224, 101, 42, 0.22); --badge-temp-fg: #f2a57a;
         --danger: #ff453a; --danger-bg: rgba(255, 69, 58, 0.16);
-        --icon-bg: rgba(255, 55, 95, 0.16); --chip-bg: rgba(28, 28, 30, 0.72);
+        --icon-bg: rgba(224, 101, 42, 0.20); --chip-bg: rgba(28, 28, 30, 0.72);
         --lens-bg: rgba(255, 255, 255, 0.06); --lens-border: rgba(255, 255, 255, 0.30);
         --lens-spec: rgba(255, 255, 255, 0.35);
       }
@@ -137,12 +137,12 @@
     .caret {
       position: absolute; left: 0; top: 0; width: 2.6px; height: 16px;
       border-radius: 999px; background: var(--accent); opacity: 0; pointer-events: none;
-      box-shadow: 0 0 0 2.5px rgba(206, 0, 86, 0.16);
+      box-shadow: 0 0 0 2.5px rgba(183, 65, 14, 0.18);
       will-change: transform, height, width, opacity;
       transition: opacity 140ms ease;
     }
     @media (prefers-color-scheme: dark) {
-      .caret { box-shadow: 0 0 0 2.5px rgba(255, 55, 95, 0.18); }
+      .caret { box-shadow: 0 0 0 2.5px rgba(224, 101, 42, 0.20); }
     }
 
     .chip {
@@ -192,7 +192,7 @@
     .btn:active { transform: scale(0.96); }
     .btn.primary {
       background: var(--accent); color: var(--accent-ink);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 2px 10px rgba(206, 0, 86, 0.32);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 2px 10px rgba(183, 65, 14, 0.32);
     }
     .btn.primary:hover { background: var(--accent); filter: brightness(1.06); }
     .btn.ghost { background: transparent; box-shadow: none; color: var(--fg-muted); }

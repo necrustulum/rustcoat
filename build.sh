@@ -3,8 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-WASM_CRATE=adblock-wasm
-ENGINE_WASM=target/wasm32-unknown-unknown/release/adblock_wasm.wasm
+WASM_CRATE=oxid
+ENGINE_WASM=target/wasm32-unknown-unknown/release/oxid.wasm
 LISTS=(
   "https://easylist.to/easylist/easylist.txt"
   "https://easylist.to/easylist/easyprivacy.txt"
@@ -23,8 +23,8 @@ LISTS=(
 
 echo "== 1/3 build wasm engine"
 cargo build --release --target wasm32-unknown-unknown -p "$WASM_CRATE"
-wasm-bindgen "$ENGINE_WASM" --target web --out-dir extension/pkg --out-name adblock_wasm
-wasm-bindgen "$ENGINE_WASM" --target nodejs --out-dir engine/pkg-node --out-name adblock_wasm
+wasm-bindgen "$ENGINE_WASM" --target web --out-dir extension/pkg --out-name oxid
+wasm-bindgen "$ENGINE_WASM" --target nodejs --out-dir engine/pkg-node --out-name oxid
 
 echo "== 2/4 build static scriptlet bundle"
 node tools/build-scriptlets.mjs

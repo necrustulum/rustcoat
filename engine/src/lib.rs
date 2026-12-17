@@ -1,4 +1,4 @@
-//! Minimal wasm-bindgen wrapper around Brave's `adblock` crate (adblock-rust).
+//! Oxid — minimal wasm-bindgen wrapper around Brave's `adblock` crate (adblock-rust).
 //!
 //! Exposes a single `Engine` class usable from a browser extension background
 //! page: build from uBO/ABP filter text, check network requests, fetch cosmetic

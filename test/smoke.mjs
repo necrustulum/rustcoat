@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const wasm = require(path.join(here, '..', 'engine', 'pkg-node', 'adblock_wasm.js'));
+const wasm = require(path.join(here, '..', 'engine', 'pkg-node', 'oxid.js'));
 
 const cacheDir = path.join(here, '.cache');
 fs.mkdirSync(cacheDir, { recursive: true });

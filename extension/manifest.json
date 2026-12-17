@@ -1,8 +1,14 @@
 {
   "manifest_version": 3,
-  "name": "Adblock Rust (adblock-rust)",
-  "version": "0.7.14",
-  "description": "MV3 ad blocker: Brave's adblock-rust engine (WASM) for cosmetic filtering + converted declarativeNetRequest rulesets for network blocking.",
+  "name": "RustCoat",
+  "version": "0.7.15",
+  "description": "MV3 ad blocker: RustCoat on the Oxid engine (WASM, built on Brave's adblock-rust) for cosmetic filtering + converted declarativeNetRequest rulesets for network blocking.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; base-uri 'none'; frame-ancestors 'none'"
   },
@@ -28,7 +34,12 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Adblock Rust"
+    "default_title": "RustCoat",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
   },
   "content_scripts": [
     {

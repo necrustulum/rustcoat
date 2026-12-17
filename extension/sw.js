@@ -1,5 +1,5 @@
-// Adblock Rust — MV3 service worker (ES module, v0.4).
-// - adblock-rust WASM engine: cosmetic filtering (hide selectors, generic
+// RustCoat — MV3 service worker (ES module, v0.4).
+// - Oxid WASM engine (adblock-rust via wasm-bindgen): cosmetic filtering (hide selectors, generic
 //   class/id hiding, per-site user-hide rules) from the same filter lists.
 // - network blocking is declarative: static DNR rulesets generated at build
 //   time by tools/dnr-builder (MV3 forbids blocking webRequest).
@@ -7,7 +7,7 @@
 // - blocking page link: observes main_frame navigations via read-only
 //   webRequest so the blocked.html page knows which URL was blocked.
 
-import init, { Engine, engine_version, adblock_version } from './pkg/adblock_wasm.js';
+import init, { Engine, engine_version, adblock_version } from './pkg/oxid.js';
 import { cssFromSelectors, isSafeSelector } from './sanitize.js';
 import { refreshLists } from './lists.js';
 import { dynamicRulesFromLists, buildRemovedAllowRules, LIVE_ID_START, LIVE_ID_END, DELTA_ID_START, DELTA_ID_END } from './dnr_live.js';
