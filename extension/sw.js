@@ -117,6 +117,37 @@ async function idbPut(key, value) {
   });
 }
 
+async function listCacheGet() {
+  // List cache (~9 MB of filter text) lives in IndexedDB: chrome.storage.local
+  // serialises the whole value as JSON on every read, which made each service
+  // worker wake re-parse megabytes; IndexedDB uses structured clone and is
+  // much faster for large blobs (see mv3-extension.com storage guide).
+  try {
+    const v = await idbGet(LIST_CACHE_KEY);
+    if (v && typeof v === 'object') return v;
+  } catch (_) {}
+  try {
+    const s = (await storageGet(LIST_CACHE_KEY))[LIST_CACHE_KEY];
+    if (s && typeof s === 'object') return s; // legacy migration
+  } catch (_) {}
+  return { ts: 0, lists: {} };
+}
+
+async function listCachePut(v) {
+  let ok = false;
+  try {
+    ok = await idbPut(LIST_CACHE_KEY, v);
+  } catch (_) {}
+  if (!ok) {
+    try {
+      await storageSet({ [LIST_CACHE_KEY]: v });
+    } catch (_) {}
+  }
+  try {
+    chrome.storage.local.remove(LIST_CACHE_KEY, () => void chrome.runtime.lastError);
+  } catch (_) {}
+}
+
 async function fetchText(url, maxBytes = DNR_FETCH_MAX_BYTES) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 30000);
@@ -182,7 +213,7 @@ async function resolveListSources() {
 }
 
 async function getLists() {
-  const stored = (await storageGet(LIST_CACHE_KEY))[LIST_CACHE_KEY] || { ts: 0, lists: {} };
+  const stored = await listCacheGet();
   const res = await refreshLists({
     sources: await resolveListSources(),
     cache: stored,
@@ -197,7 +228,7 @@ async function getLists() {
       .filter(([, v]) => v > 1500)
       .map(([u, v]) => hostOf(u) + ' ' + v + 'ms');
     await diag(
-      'lists: ' + res.urls.length + ' ok' + (res.failed.length ? ', ' + res.failed.length + ' failed' : '') +
+      'lists: ' + res.urls.length + ' ok' + (res.failed.length ? ', ' + res.failed.length + ' failed: ' + res.failed.map(hostOf).join(', ') : '') +
         (res.changed ? ', updated' : ', cache') +
         (ms.length ? ', fetch ' + Math.max(...ms) + 'ms max' : '') +
         (slow.length ? '; slow: ' + slow.join(', ') : '')
@@ -241,9 +272,9 @@ async function getLists() {
       return { joined: cachedUrls.map((u) => stored.lists[u]).join('\n'), urls: cachedUrls };
     }
     try {
-      await storageSet({ [LIST_CACHE_KEY]: res.next });
+      await listCachePut(res.next);
     } catch (e) {
-      // storage.local quota exceeded: keep the in-memory lists, don't fail the
+      // storage quota exceeded: keep the in-memory lists, don't fail the
       // engine build because of a cache write error.
       console.warn('list cache write failed', e && e.message);
     }
@@ -281,6 +312,7 @@ async function getLists() {
 async function buildEngine() {
   const t0 = Date.now();
   const { joined, urls } = await getLists();
+  const listsMs = Date.now() - t0;
   if (!joined) throw new Error('no filter lists available');
   // adblock-rust 0.13.x bumps its DAT serialized format on minor releases, so
   // the cached engine is keyed by the adblock crate version too: a mismatch
@@ -288,17 +320,28 @@ async function buildEngine() {
   const key = urls.join(',') + ':' + joined.length + ':' + wasmAdblockVersion;
   let eng = null;
   let mode = 'build';
+  let idbMs = 0;
+  let workMs = 0;
   try {
+    const ti = Date.now();
     const cached = await idbGet(ENGINE_CACHE_KEY);
+    idbMs = Date.now() - ti;
     if (cached && cached.key === key && cached.bytes) {
+      const td = Date.now();
       eng = Engine.deserialize(new Uint8Array(cached.bytes));
+      workMs = Date.now() - td;
       mode = 'deserialize';
     }
   } catch (_) {
     eng = null;
   }
   if (!eng) {
-    eng = Engine.from_rules(joined, true);
+    const tb = Date.now();
+    // debug=false: we never read original filter text back from the engine;
+    // docs.rs FilterSet::new(debug): debug saves raw rule info alongside the
+    // compact representation (extra memory/serialized size).
+    eng = Engine.from_rules(joined, false);
+    workMs = Date.now() - tb;
     try {
       const bytes = eng.serialize();
       await idbPut(ENGINE_CACHE_KEY, { key, bytes: bytes.buffer });
@@ -306,15 +349,18 @@ async function buildEngine() {
   }
   engine = eng;
   engineMs = Date.now() - t0;
-  await diag(
-    'engine ' + mode + ' ' + engineMs + 'ms (' + urls.length + ' lists, ' + joined.length + ' chars, wasm ' + wasmAdblockVersion + ')'
-  );
   listsMeta = { count: urls.length, chars: joined.length, ts: Date.now() };
+  const ts = Date.now();
   try {
     scriptletRules = parseScriptletRules(joined);
   } catch (_) {
     scriptletRules = [];
   }
+  const parseMs = Date.now() - ts;
+  await diag(
+    'engine ' + mode + ' ' + engineMs + 'ms (lists ' + listsMs + 'ms, idb ' + idbMs + 'ms, ' + mode + ' ' + workMs + 'ms, scriptlets ' + parseMs + 'ms; ' +
+      urls.length + ' lists, ' + joined.length + ' chars, wasm ' + wasmAdblockVersion + ')'
+  );
 }
 
 async function ensureEngine() {
@@ -919,8 +965,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         // (ts=0) so the next refresh refetches; if the network is down the
         // cached lists remain and the engine is rebuilt from them.
         forceListsNext = true;
-        const cur = (await storageGet(LIST_CACHE_KEY))[LIST_CACHE_KEY] || { ts: 0, lists: {} };
-        await storageSet({ [LIST_CACHE_KEY]: { ts: 0, lists: cur.lists || {} } });
+        const cur = await listCacheGet();
+        await listCachePut({ ts: 0, lists: cur.lists || {} });
         engine = null;
         enginePromise = null;
         await ensureEngine();
@@ -936,7 +982,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'reload') {
     void (async () => {
       try {
-        await storageSet({ [LIST_CACHE_KEY]: { ts: 0, lists: {} } });
+        await listCachePut({ ts: 0, lists: {} });
         await idbPut(ENGINE_CACHE_KEY, null);
         engine = null;
         enginePromise = null;

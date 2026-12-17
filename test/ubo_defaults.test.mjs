@@ -50,6 +50,7 @@ ok(picked.length === 9, 'picked count = 9, got ' + picked.length);
 ok(picked.find((p) => p.key === 'ublock-quick-fixes').url === 'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt', 'string contentURL accepted + canonicalized to GitHub raw');
 ok(picked.find((p) => p.key === 'ublock-filters').url === 'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt', 'uAssets Pages URL -> canonical repo raw');
 ok(canonicalizeListUrl('https://easylist.to/easylist/easylist.txt') === 'https://easylist.to/easylist/easylist.txt', 'non-uAssets URL unchanged');
+ok(canonicalizeListUrl('https://ublockorigin.github.io/uAssets/thirdparties/easylist.txt') === 'https://ublockorigin.github.io/uAssets/thirdparties/easylist.txt', 'thirdparties stay on GitHub Pages (raw master is 404)');
 ok(canonicalizeListUrl('https://ublockorigin.github.io/uAssets/filters/x.txt?y=1') === 'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/x.txt?y=1', 'query preserved');
 ok(isAllowedListUrl('https://filters.adtidy.org/extension/ublock/filters/1.txt') && isAllowedListUrl('https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt'), 'AdGuard CDN + GitHub raw allowed');
 

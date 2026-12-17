@@ -24,7 +24,14 @@ export const ALLOWED_LIST_HOSTS = new Set([
 export function canonicalizeListUrl(u) {
   try {
     const x = new URL(u);
-    if (x.hostname === 'ublockorigin.github.io' && x.pathname.startsWith('/uAssets/')) {
+    // Only `filters/*` exist in the uAssets git repo. `thirdparties/*`
+    // (easylist/easyprivacy builds) exist only on the GitHub Pages output,
+    // so rewriting those to raw.githubusercontent.com yields 404 (verified
+    // live: Pages 200 / raw 404).
+    if (
+      x.hostname === 'ublockorigin.github.io' &&
+      x.pathname.startsWith('/uAssets/filters/')
+    ) {
       return 'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/' + x.pathname.slice('/uAssets/'.length) + x.search;
     }
   } catch (_) {}
