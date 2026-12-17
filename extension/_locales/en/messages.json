@@ -64,5 +64,6 @@
   "blockedBody": { "message": "RustCoat stopped this navigation with a filtering rule ($document)." },
   "backBtn": { "message": "Back" },
   "proceedBtn": { "message": "Proceed anyway" },
-  "urlUnknown": { "message": "address unknown" }
+  "urlUnknown": { "message": "address unknown" },
+  "hideFailed": { "message": "Could not hide this element (selector rejected)" }
 }

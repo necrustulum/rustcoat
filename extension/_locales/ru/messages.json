@@ -64,5 +64,6 @@
   "blockedBody": { "message": "RustCoat остановил переход по правилу фильтрации ($document)." },
   "backBtn": { "message": "Назад" },
   "proceedBtn": { "message": "Перейти всё равно" },
-  "urlUnknown": { "message": "адрес не определён" }
+  "urlUnknown": { "message": "адрес не определён" },
+  "hideFailed": { "message": "Не удалось скрыть элемент (селектор отклонён)" }
 }

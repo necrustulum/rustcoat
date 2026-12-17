@@ -363,10 +363,18 @@
   }
 
   // --- selector --------------------------------------------------------------
+  // Только «голые» CSS-идентификаторы: sanitize.js (isSafeSelector) намеренно
+  // запрещает обратный слэш, а CSS-экранирование tailwind-классов вида
+  // h-[calc(100vh-64px-56px)] / w-1/2 / hover:bg-* добавляет '\' — SW отвечал
+  // ok:false, и кнопки пикера «Скрыть…» молча ничего не делали (Reddit-баннер
+  // с h-[calc(...)]). Такие классы пропускаем; уникальность добираем цепочкой
+  // предков и :nth-of-type.
+  const BARE_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
   function selectorFor(el) {
     if (!el || el.nodeType !== 1) return '';
-    if (el.id) {
-      const idSel = '#' + CSS.escape(el.id);
+    if (el.id && BARE_IDENT_RE.test(el.id)) {
+      const idSel = '#' + el.id;
       try {
         if (document.querySelectorAll(idSel).length === 1) return idSel;
       } catch (_) {}
@@ -375,13 +383,16 @@
     let node = el;
     while (node && node.nodeType === 1 && node !== document.documentElement) {
       let part = node.tagName.toLowerCase();
-      if (node.id) {
-        part += '#' + CSS.escape(node.id);
+      if (node.id && BARE_IDENT_RE.test(node.id)) {
+        part += '#' + node.id;
         parts.unshift(part);
         break;
       }
       if (node.classList && node.classList.length) {
-        part += '.' + Array.from(node.classList).slice(0, 3).map((c) => CSS.escape(c)).join('.');
+        const bare = Array.from(node.classList)
+          .filter((c) => BARE_IDENT_RE.test(c))
+          .slice(0, 3);
+        if (bare.length) part += '.' + bare.join('.');
       }
       const parent = node.parentElement;
       if (parent) {
@@ -740,7 +751,17 @@
       mode: kind === 'temp' ? 'temp' : 'perm',
       ttlMs: TEMP_TTL_MS,
     });
-    if (!resp || !resp.ok) return;
+    if (!resp || !resp.ok) {
+      // Раньше отказ SW (например, селектор с '\' из CSS-экранирования) был молчаливым
+      // return — кнопки «Скрыть…» выглядели неработающими. Показываем причину.
+      toastText.textContent = t('hideFailed');
+      toast.classList.add('open');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.remove('open');
+      }, 2600);
+      return;
+    }
     rules = Array.isArray(resp.rules) ? resp.rules : rules;
     closePanel();
     mode = 'toast';

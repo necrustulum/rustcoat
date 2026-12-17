@@ -252,7 +252,10 @@ if (fragment.length !== rr.length) fail('rule_resources.json count mismatch');
 // Selector sanitizer tests: filter lists / picker are untrusted input.
 const sanitize = await import(pathToFileURL(path.join(ext, 'sanitize.js')).href);
 const good = ['##.ad', '.ad-banner', 'div > a[href^="x"]', '#main .ads:not(.keep)', 'a:has(> img)', "[data-ad='1']",
-  'div[data-apiary-widget-name="@monetize/HeroShowcase"]', 'a[href^="/promo"]'];
+  'div[data-apiary-widget-name="@monetize/HeroShowcase"]', 'a[href^="/promo"]',
+  // picker selectorFor now emits only bare idents + :nth-of-type (no CSS.escape
+  // backslashes: isSafeSelector rejects '\' — Reddit banner h-[calc(...)] bug)
+  'div.flex.flex-col:nth-of-type(2) > div.flex.flex-col'];
 const bad = ['', '.ad}', 'a { background: url(//evil/x) }', '.a; body{color:red}', 'a\\62 c', '@import "x"',
   'a[href^="javascript:alert(1)"]', 'x'.repeat(1001), '.a{', 'a,b{}', '.x /*', 'a */ b'];
 for (const s of good) {
@@ -261,6 +264,12 @@ for (const s of good) {
 for (const s of bad) {
   if (sanitize.isSafeSelector(s)) fail('sanitizer accepted unsafe selector: ' + s);
 }
+// picker.js must not use CSS.escape: its backslashes (Tailwind arbitrary
+// classes like h-[calc(...)]) are rejected by isSafeSelector, so pickerResult
+// returned ok:false and the Hide buttons did nothing.
+const pickerSrc = fs.readFileSync(path.join(ext, 'picker.js'), 'utf8');
+if (/CSS\.escape/.test(pickerSrc)) fail('picker.js uses CSS.escape (backslash selectors rejected by sanitizer)');
+
 const css = sanitize.cssFromSelectors(['.ad', '.x} body { background: url(//evil)', '.ok']);
 if (css !== '.ad { display: none !important; }\n.ok { display: none !important; }') {
   fail('cssFromSelectors did not filter unsafe selectors: ' + JSON.stringify(css));
