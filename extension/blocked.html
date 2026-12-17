@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Страница заблокирована — RustCoat</title>
+  <title>RustCoat</title>
   <style>
     :root {
       --bg: #f5f5f7;
@@ -89,14 +89,15 @@
         <path d="M9 9l6 6M15 9l-6 6" />
       </svg>
     </div>
-    <h1>Страница заблокирована</h1>
-    <p>RustCoat остановил переход по правилу фильтрации ($document).</p>
+    <h1 data-i18n="blockedH1">Страница заблокирована</h1>
+    <p data-i18n="blockedBody">RustCoat остановил переход по правилу фильтрации ($document).</p>
     <div id="url" class="url">…</div>
     <div class="actions">
-      <button id="back">Назад</button>
-      <button id="proceed" class="primary">Перейти всё равно</button>
+      <button id="back" data-i18n="backBtn">Назад</button>
+      <button id="proceed" class="primary" data-i18n="proceedBtn">Перейти всё равно</button>
     </div>
   </div>
+  <script src="i18n.js"></script>
   <script src="blocked.js"></script>
 </body>
 </html>

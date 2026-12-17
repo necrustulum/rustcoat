@@ -16,25 +16,25 @@
       <div class="subtitle">Oxid · WebAssembly (adblock-rust)</div>
     </div>
     <div id="statusPill" class="pill pill-loading">
-      <span class="dot"></span><span id="statusText">Загрузка…</span>
+      <span class="dot"></span><span id="statusText" data-i18n="statusLoading">Загрузка…</span>
     </div>
   </header>
 
   <section class="section">
-    <div class="section-label">Защита</div>
+    <div class="section-label" data-i18n="sectionProtection">Защита</div>
     <div class="card">
       <label class="row">
         <div class="row-text">
-          <span class="row-title">Сетевая блокировка</span>
-          <span id="netSub" class="row-sub">declarativeNetRequest · рулсеты</span>
+          <span class="row-title" data-i18n="netTitle">Сетевая блокировка</span>
+          <span id="netSub" class="row-sub" data-i18n="netSubDefault">declarativeNetRequest · рулсеты</span>
         </div>
         <input id="netToggle" type="checkbox" class="switch" />
       </label>
       <div class="divider"></div>
       <label class="row">
         <div class="row-text">
-          <span class="row-title">Косметические фильтры</span>
-          <span id="cosSub" class="row-sub">скрытие элементов · 4 списка</span>
+          <span class="row-title" data-i18n="cosTitle">Косметические фильтры</span>
+          <span id="cosSub" class="row-sub" data-i18n="cosSubDefault">скрытие элементов · 4 списка</span>
         </div>
         <input id="cosToggle" type="checkbox" class="switch" />
       </label>
@@ -42,11 +42,11 @@
   </section>
 
   <section class="section">
-    <div class="section-label">На этом сайте</div>
+    <div class="section-label" data-i18n="sectionThisSite">На этом сайте</div>
     <div class="card">
       <label class="row">
         <div class="row-text">
-          <span class="row-title">Отключить на этом сайте</span>
+          <span class="row-title" data-i18n="siteDisableTitle">Отключить на этом сайте</span>
           <span id="siteSub" class="row-sub">—</span>
         </div>
         <input id="siteToggle" type="checkbox" class="switch" />
@@ -54,16 +54,16 @@
       <div class="divider"></div>
       <div class="row">
         <div class="row-text">
-          <span class="row-title">Скрыть элемент на странице</span>
-          <span class="row-sub">выберите элемент после клика</span>
+          <span class="row-title" data-i18n="pickTitle">Скрыть элемент на странице</span>
+          <span class="row-sub" data-i18n="pickSub">выберите элемент после клика</span>
         </div>
-        <button id="pickBtn" class="btn-small">Выбрать</button>
+        <button id="pickBtn" class="btn-small" data-i18n="pickBtn">Выбрать</button>
       </div>
     </div>
   </section>
 
   <section class="section">
-    <div class="section-label">Скрытые элементы <span id="rulesCount" class="section-note"></span></div>
+    <div class="section-label"><span data-i18n="sectionHidden">Скрытые элементы</span> <span id="rulesCount" class="section-note"></span></div>
     <div class="card">
       <div id="rulesBox" class="rules-box"></div>
     </div>
@@ -73,35 +73,35 @@
     <div class="stats">
       <div class="stat">
         <div id="statRules" class="stat-value">—</div>
-        <div class="stat-label">правил DNR</div>
+        <div class="stat-label" data-i18n="statRulesLabel">правил DNR</div>
       </div>
       <div class="stat">
         <div id="statBlocked" class="stat-value">—</div>
-        <div class="stat-label">заблокировано тут</div>
+        <div class="stat-label" data-i18n="statBlockedLabel">заблокировано тут</div>
       </div>
       <div class="stat">
         <div id="statEngine" class="stat-value">—</div>
-        <div class="stat-label">движок</div>
+        <div class="stat-label" data-i18n="statEngineLabel">движок</div>
       </div>
     </div>
   </section>
 
   <section class="section">
-    <div class="section-label">Списки</div>
+    <div class="section-label" data-i18n="sectionLists">Списки</div>
     <div id="listBox" class="card card-list"></div>
   </section>
 
   <section class="section" id="secSecurity" hidden>
-    <div class="section-label">Безопасность</div>
+    <div class="section-label" data-i18n="sectionSecurity">Безопасность</div>
     <div id="warnBox" class="warn-box" hidden>
       <div id="warnText" class="warn-text"></div>
-      <button id="confirmBtn" class="btn-small">Подтвердить</button>
+      <button id="confirmBtn" class="btn-small" data-i18n="confirmBtn">Подтвердить</button>
     </div>
   </section>
 
   <section class="section">
     <details class="card diag">
-      <summary class="diag-summary">Диагностика / логи</summary>
+      <summary class="diag-summary" data-i18n="diagSummary">Диагностика / логи</summary>
       <pre id="logBox" class="log-box">—</pre>
     </details>
   </section>
@@ -112,13 +112,14 @@
         <path d="M21 12a9 9 0 1 1-2.64-6.36" />
         <path d="M21 3v6h-6" />
       </svg>
-      <span id="reloadText">Обновить фильтры</span>
+      <span id="reloadText" data-i18n="reloadText">Обновить фильтры</span>
     </button>
     <div id="errorLine" class="error-line" hidden></div>
   </footer>
 
-  <div class="license">RustCoat · GPL-3.0-or-later · движок Oxid на adblock-rust (MPL-2.0)</div>
+  <div class="license" data-i18n="licenseLine">RustCoat · GPL-3.0-or-later · Oxid engine on adblock-rust (MPL-2.0)</div>
 
+  <script src="i18n.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

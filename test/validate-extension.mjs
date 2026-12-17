@@ -96,7 +96,8 @@ function regexMemoryEstimate(pattern) {
 const manifest = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'), 'utf8'));
 if (manifest.manifest_version !== 3) fail('manifest_version must be 3');
 for (const f of ['sw.js', 'popup.html', 'popup.css', 'popup.js', 'content.js', 'picker.js',
-  'blocked.html', 'blocked.js', 'pkg/oxid.js', 'pkg/oxid_bg.wasm',
+  'blocked.html', 'blocked.js', 'i18n.js', 'pkg/oxid.js', 'pkg/oxid_bg.wasm',
+  '_locales/en/messages.json', '_locales/ru/messages.json',
   'icons/icon16.png', 'icons/icon32.png', 'icons/icon48.png', 'icons/icon128.png',
   'redirect/noop.js', 'redirect/noop.txt', 'redirect/noop.json', 'redirect/noop.html',
   'redirect/noop.css', 'redirect/1x1.gif']) {

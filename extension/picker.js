@@ -28,7 +28,10 @@
 
   const HOST = typeof location !== 'undefined' ? location.hostname : '';
   const TEMP_TTL_MS = 60 * 60 * 1000;
-  const LICENSE = 'RustCoat · GPL-3.0-or-later · движок Oxid на adblock-rust (MPL-2.0)';
+  const t = (key, ...subs) => {
+    try { return (typeof chrome !== 'undefined' && chrome.i18n && chrome.i18n.getMessage(key, subs.map(String))) || key; } catch (_) { return key; }
+  };
+  const LICENSE = t('licenseLine');
   const SHIELD_SVG =
     '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" ' +
     'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -278,12 +281,12 @@
   panel.className = 'panel';
   panel.innerHTML =
     '<div class="head"><span class="icon">' + SHIELD_SVG + '</span>' +
-    '<div class="titles"><div class="ttl">Скрыть элемент</div><div class="sel"></div></div></div>' +
+    '<div class="titles"><div class="ttl">' + t('pickerTitle') + '</div><div class="sel"></div></div></div>' +
     '<div class="actions">' +
-    '<button class="btn primary" data-act="perm">Скрыть навсегда</button>' +
-    '<button class="btn" data-act="temp">Скрыть на 1 час</button>' +
-    '<button class="btn ghost" data-act="cancel">Отмена</button></div>' +
-    '<div class="rules-head"><span>Правила сайта</span><span class="rules-count"></span></div>' +
+    '<button class="btn primary" data-act="perm">' + t('hidePerm') + '</button>' +
+    '<button class="btn" data-act="temp">' + t('hideTemp') + '</button>' +
+    '<button class="btn ghost" data-act="cancel">' + t('cancel') + '</button></div>' +
+    '<div class="rules-head"><span>' + t('rulesHead') + '</span><span class="rules-count"></span></div>' +
     '<div class="rules"></div>' +
     '<div class="license">' + LICENSE + '</div>';
   wrap.appendChild(panel);
@@ -298,7 +301,7 @@
   toastText.className = 'toast-text';
   const toastBtn = document.createElement('button');
   toastBtn.className = 'toast-btn';
-  toastBtn.textContent = 'Вернуть';
+  toastBtn.textContent = t('undo');
   toast.append(toastText, toastBtn);
   wrap.appendChild(toast);
 
@@ -520,11 +523,11 @@
   function fmtRemaining(until) {
     const ms = Math.max(0, until - Date.now());
     const m = Math.round(ms / 60000);
-    if (m < 1) return 'меньше минуты';
-    if (m < 60) return m + ' мин';
+    if (m < 1) return t('lessThanMinute');
+    if (m < 60) return t('minutesFmt', m);
     const h = Math.floor(m / 60);
     const mm = m % 60;
-    return mm ? h + ' ч ' + mm + ' мин' : h + ' ч';
+    return mm ? t('hoursMinutesFmt', h, mm) : t('hoursFmt', h);
   }
 
   function renderRules() {
@@ -533,7 +536,7 @@
     if (!rules.length) {
       const empty = document.createElement('div');
       empty.className = 'rules-empty';
-      empty.textContent = 'На этом сайте ещё нет скрытых элементов';
+      empty.textContent = t('pickerEmpty');
       rulesBox.appendChild(empty);
       return;
     }
@@ -546,12 +549,12 @@
       sel.title = rule.selector;
       const badge = document.createElement('span');
       badge.className = 'rule-badge' + (rule.kind === 'temp' ? ' temp' : '');
-      badge.textContent = rule.kind === 'temp' ? 'временно · ' + fmtRemaining(rule.until) : 'всегда';
+      badge.textContent = rule.kind === 'temp' ? t('badgeTempFmt', fmtRemaining(rule.until)) : t('badgePerm');
       const del = document.createElement('button');
       del.className = 'rule-del';
       del.type = 'button';
-      del.title = 'Удалить правило';
-      del.setAttribute('aria-label', 'Удалить правило');
+      del.title = t('deleteRule');
+      del.setAttribute('aria-label', t('deleteRule'));
       del.textContent = '✕';
       del.addEventListener('click', async (e) => {
         e.preventDefault();
@@ -636,7 +639,7 @@
     closePanel();
     mode = 'toast';
     toastAction = { selector, kind: kind === 'temp' ? 'temp' : 'perm' };
-    toastText.textContent = (kind === 'temp' ? 'Скрыто на 1 час · ' : 'Скрыто навсегда · ') + selector;
+    toastText.textContent = (kind === 'temp' ? t('toastTemp') : t('toastPerm')) + selector;
     toast.classList.add('open');
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {

@@ -24,7 +24,8 @@
     host = blockedUrl ? new URL(blockedUrl).hostname : '';
   } catch (_) {}
 
-  urlEl.textContent = blockedUrl || 'адрес не определён';
+  document.title = t('blockedTitle');
+  urlEl.textContent = blockedUrl || t('urlUnknown');
 
   backBtn.addEventListener('click', () => history.back());
 

@@ -49,8 +49,10 @@ async function loadStats() {
   } catch (_) {}
 }
 
+const LOCALE = (chrome.i18n && chrome.i18n.getUILanguage && chrome.i18n.getUILanguage()) || 'en';
+
 function fmt(n) {
-  return Number(n).toLocaleString('ru-RU');
+  return Number(n).toLocaleString(LOCALE);
 }
 
 async function loadTab() {
@@ -93,22 +95,21 @@ function isAllowed(allowlist, host) {
 function render(s) {
   if (!s || s.error) {
     els.statusPill.className = 'pill pill-loading';
-    els.statusText.textContent = 'Ошибка';
+    els.statusText.textContent = t('statusError');
     els.errorLine.hidden = false;
-    els.errorLine.textContent = (s && s.error) || 'Нет ответа от service worker';
+    els.errorLine.textContent = (s && s.error) || t('noSwResponse');
     return;
   }
   els.errorLine.hidden = true;
   const ready = !!s.ready;
   els.statusPill.className = 'pill ' + (ready ? 'pill-ok' : 'pill-loading');
-  els.statusText.textContent = ready ? 'Активен' : 'Загрузка…';
+  els.statusText.textContent = ready ? t('statusReady') : t('statusLoading');
   els.netToggle.checked = !!s.networkEnabled;
   els.cosToggle.checked = !!s.cosmeticEnabled;
-  els.netSub.textContent =
-    'declarativeNetRequest · ' + s.rulesets.enabled + '/' + s.rulesets.total + ' рулсетов';
-  els.cosSub.textContent = 'скрытие элементов · ' + (s.lists.count || '—') + ' списка';
+  els.netSub.textContent = t('netSubFmt', s.rulesets.enabled, s.rulesets.total);
+  els.cosSub.textContent = t('cosSubFmt', s.lists.count || '—');
   els.statRules.textContent = rulesTotal ? fmt(rulesTotal) : '—';
-  els.statEngine.textContent = s.engineMs ? s.engineMs + ' мс' : '—';
+  els.statEngine.textContent = s.engineMs ? t('engineMsFmt', s.engineMs) : '—';
   if (els.listBox && Array.isArray(s.lists.sources)) {
     els.listBox.textContent = '';
     for (const name of s.lists.sources) {
@@ -135,17 +136,17 @@ function render(s) {
             return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()) + '  ' + e.m;
           })
           .join('\n')
-      : 'пока пусто';
+      : t('logsEmpty');
   }
 
   const hasSite = !!siteHost;
   els.siteToggle.disabled = !hasSite;
   els.pickBtn.disabled = !hasSite;
-  els.siteSub.textContent = hasSite ? siteHost : 'страница недоступна';
+  els.siteSub.textContent = hasSite ? siteHost : t('pageUnavailable');
   els.siteToggle.checked = hasSite && isAllowed(s.allowlist, siteHost);
   els.siteSub.textContent =
-    (hasSite ? siteHost : 'страница недоступна') +
-    (els.siteToggle.checked ? ' · отключено' : '');
+    (hasSite ? siteHost : t('pageUnavailable')) +
+    (els.siteToggle.checked ? t('disabledSuffix') : '');
   if (els.warnBox) {
     const wl = s.lists && s.lists.meta && s.lists.meta.withheld;
     const wd = s.dnrLive && s.dnrLive.withheld;
@@ -156,13 +157,13 @@ function render(s) {
     if (tamper) {
       if (els.warnText) {
         els.warnText.textContent =
-          'Обновление списков подозрительно (резкое изменение размера/числа правил) — не применено. Нажмите «Подтвердить», чтобы применить.';
+          t('warnTamper');
       }
       if (els.confirmBtn) els.confirmBtn.hidden = false;
     } else if (outage) {
       if (els.warnText) {
         els.warnText.textContent =
-          'Часть источников списков сейчас недоступна — обновление применено частично (это сбой сети, не аномалия).';
+          t('warnOutage');
       }
       if (els.confirmBtn) els.confirmBtn.hidden = true;
     }
@@ -199,11 +200,11 @@ els.pickBtn.addEventListener('click', async () => {
 els.reloadBtn.addEventListener('click', async () => {
   els.reloadBtn.disabled = true;
   els.reloadBtn.classList.add('busy');
-  els.reloadText.textContent = 'Обновляю списки…';
+  els.reloadText.textContent = t('reloading');
   render(await send({ type: 'reload' }));
   els.reloadBtn.disabled = false;
   els.reloadBtn.classList.remove('busy');
-  els.reloadText.textContent = 'Обновить фильтры';
+  els.reloadText.textContent = t('reloadText');
 });
 
 els.confirmBtn.addEventListener('click', async () => {
@@ -215,11 +216,11 @@ els.confirmBtn.addEventListener('click', async () => {
 // --- «Скрытые элементы»: picker rules (perm + temp) with delete -----------
 function fmtRemaining(until) {
   const m = Math.round(Math.max(0, until - Date.now()) / 60000);
-  if (m < 1) return 'меньше минуты';
-  if (m < 60) return m + ' мин';
+  if (m < 1) return t('lessThanMinute');
+  if (m < 60) return t('minutesFmt', m);
   const h = Math.floor(m / 60);
   const mm = m % 60;
-  return mm ? h + ' ч ' + mm + ' мин' : h + ' ч';
+  return mm ? t('hoursMinutesFmt', h, mm) : t('hoursFmt', h);
 }
 
 function renderUserRules(resp) {
@@ -231,7 +232,7 @@ function renderUserRules(resp) {
   if (!hosts.length) {
     const empty = document.createElement('div');
     empty.className = 'rules-empty';
-    empty.textContent = 'Пока нет скрытых элементов — выберите элемент на странице';
+    empty.textContent = t('hiddenEmpty');
     els.rulesBox.appendChild(empty);
     return;
   }
@@ -249,12 +250,12 @@ function renderUserRules(resp) {
       sel.title = rule.selector;
       const badge = document.createElement('span');
       badge.className = 'rule-badge' + (rule.kind === 'temp' ? ' temp' : '');
-      badge.textContent = rule.kind === 'temp' ? 'временно · ' + fmtRemaining(rule.until) : 'всегда';
+      badge.textContent = rule.kind === 'temp' ? t('badgeTempFmt', fmtRemaining(rule.until)) : t('badgePerm');
       const del = document.createElement('button');
       del.className = 'rule-del';
       del.type = 'button';
-      del.title = 'Удалить правило';
-      del.setAttribute('aria-label', 'Удалить правило');
+      del.title = t('deleteRule');
+      del.setAttribute('aria-label', t('deleteRule'));
       del.dataset.host = group.host;
       del.dataset.selector = rule.selector;
       del.dataset.kind = rule.kind;

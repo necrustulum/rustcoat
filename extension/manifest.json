@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "RustCoat",
-  "version": "0.7.15",
-  "description": "MV3 ad blocker: RustCoat on the Oxid engine (WASM, built on Brave's adblock-rust) for cosmetic filtering + converted declarativeNetRequest rulesets for network blocking.",
+  "default_locale": "en",
+  "name": "__MSG_extName__",
+  "version": "0.7.16",
+  "description": "__MSG_extDesc__",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -34,7 +35,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "RustCoat",
+    "default_title": "__MSG_extName__",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",

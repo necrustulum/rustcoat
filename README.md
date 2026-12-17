@@ -33,7 +33,9 @@ extension/                     готовое MV3-расширение (загр
   blocked.html/blocked.js      страница блокировки для $document-правил («Назад» / «Перейти всё равно»)
   redirect/                    noop-ресурсы для $redirect (noop.js/txt/json/html/css, 1x1.gif)
   pkg/                         wasm-bindgen web-сборка движка (Oxid: oxid.js + oxid_bg.wasm)
-  icons/                       иконки расширения 16/32/48/128 (щит: патина → ржавчина), объявлены в manifest.icons и action.default_icon
+  icons/                       иконки расширения 16/32/48/128 (щит: патина → ржавчина; RGBA, прозрачный фон), объявлены в manifest.icons и action.default_icon
+  i18n.js                      хелпер над chrome.i18n для страниц расширения (t(), data-i18n)
+  _locales/en|ru/messages.json локализация UI (en — default_locale, ru) — попап, пикер, страница блокировки, имя/описание
   rules/                       dnr-*.json + rule_resources.json + stats.json
 test/smoke.mjs                 node smoke-тест движка на реальных EasyList+EasyPrivacy
 test/validate-extension.mjs    валидация манифеста/рулсетов (структура и ограничения DNR)
@@ -244,6 +246,14 @@ build.sh                       полная пересборка + тесты
 - SW: `pickerResult {selector, mode:'perm'|'temp', ttlMs}` → addRule; `pickerRules`/`pickerDelete`/`userRules`/`userRulesDelete`/`userRulesAll`; записи в diag (`user hide: perm|temp host selector`).
 - Попап: секция «Скрытые элементы» — группировка по хостам, бейджи «всегда» / «временно · N мин», кнопка ✕ (удаление через `userRulesDelete`), внизу — та же лицензионная строка.
 - E2E-проверка (Chrome for Testing, CDP, реальные события мыши): линза совпадает с геометрией элемента (417,203,416×128 == target), чип/каретка видны, клик открывает панель (3 кнопки, иконка, лицензия), «Скрыть навсегда» → `userHide['example.com']=['p:nth-of-type(1)']` и `display:none` через `style[data-abrs-userhide]`, тост «Скрыто навсегда · … Вернуть»; «Вернуть» → правило удалено, элемент снова `block`, пикер уничтожен; «Скрыть на 1 час» → `userHideTempV1` с `until ≈ now+3600 с`, элемент скрыт; снятие storage → элемент снова виден. 15/15 PASS.
+
+## Локализация (en/ru) и прозрачные иконки (v0.7.16)
+
+- `_locales/en/messages.json` (default_locale) и `_locales/ru/messages.json`: все строки UI — попап (`data-i18n` + `t()` в popup.js), пикер (`chrome.i18n.getMessage` в content script), страница блокировки, имя/описание/`default_title` в манифесте (`__MSG_extName__`, `__MSG_extDesc__`). Язык выбирает Chrome по локали браузера (ru → русский, иначе английский); `document.documentElement.lang` выставляется в `chrome.i18n.getUILanguage()`.
+- `extension/i18n.js` — хелпер `t(key, ...subs)` / `applyI18n(document)` (data-i18n, data-i18n-title, data-i18n-aria, data-i18n-placeholder); подключён в popup.html и blocked.html до их скриптов.
+- Иконки перегенерированы с альфа-каналом (RGBA, фон прозрачный): раньше headless-скриншот клал белый фон (color type 2) — в тулбаре был белый квадрат. Генерация: CDP `Emulation.setDefaultBackgroundColorOverride {a:0}` + `Page.captureScreenshot {omitBackground:true}`.
+- Проверка: `node`-скрипт с CFT headless (`--lang=en` и `--lang=ru`, `--load-extension`): SW регистрируется (`sw=ok`), попап в en показывает "Protection / Network blocking / …", в ru — русские строки, подстановки `$1/$2` работают (`declarativeNetRequest · 3/12 rulesets`, `временно · 59 min`).
+- «An unknown error occurred when fetching the script.» (status code 3) — ошибка регистрации service worker, когда старый SW в браузере ещё импортировал удалённый после переименования `./pkg/adblock_wasm.js`; лечится «Обновить» на странице расширения (перечитать sw.js → `./pkg/oxid.js`).
 
 ## E2E-стенд (test/e2e/bench.mjs)
 
