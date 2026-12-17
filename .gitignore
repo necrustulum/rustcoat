@@ -16,3 +16,6 @@
 # Misc
 __pycache__/
 .DS_Store
+
+# nested crate build dir (if built from engine/ directly)
+/engine/target/
