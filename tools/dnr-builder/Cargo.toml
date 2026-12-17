@@ -1,6 +1,7 @@
 [package]
 name = "dnr-builder"
 version = "0.1.0"
+authors = ["necrustulum"]
 edition = "2024"
 license = "MPL-2.0"
 description = "Convert ABP/uBO filter lists into Chrome declarativeNetRequest static rulesets"
