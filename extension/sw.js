@@ -134,14 +134,17 @@ async function listCacheGet() {
 }
 
 async function listCachePut(v) {
-  let ok = false;
+  let idbOk = false;
   try {
-    ok = await idbPut(LIST_CACHE_KEY, v);
+    idbOk = await idbPut(LIST_CACHE_KEY, v);
   } catch (_) {}
-  if (!ok) {
+  if (!idbOk) {
+    // Keep the only working copy in storage.local; the legacy key must only
+    // be removed after a successful IndexedDB write.
     try {
       await storageSet({ [LIST_CACHE_KEY]: v });
     } catch (_) {}
+    return;
   }
   try {
     chrome.storage.local.remove(LIST_CACHE_KEY, () => void chrome.runtime.lastError);

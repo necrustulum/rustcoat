@@ -4,20 +4,34 @@
 // (fail-closed in the callers), an unavailable mirror is recorded but does not
 // block the primary copy. Pure module, node-testable.
 
+export const UASSETS_RAW = 'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/';
+export const UASSETS_PAGES = 'https://ublockorigin.github.io/uAssets/';
+const THIRDPARTIES_RAW = {
+  'thirdparties/easylist.txt': 'thirdparties/easylist/easylist.txt',
+  'thirdparties/easyprivacy.txt': 'thirdparties/easylist/easyprivacy.txt',
+};
+const THIRDPARTIES_PAGES = {
+  'thirdparties/easylist/easylist.txt': 'thirdparties/easylist.txt',
+  'thirdparties/easylist/easyprivacy.txt': 'thirdparties/easyprivacy.txt',
+};
+
 export function mirrorUrlFor(url) {
   try {
     const u = new URL(url);
     if (u.hostname === 'raw.githubusercontent.com') {
       const p = u.pathname.split('/').filter(Boolean);
       if (p[0] === 'uBlockOrigin' && p[1] === 'uAssets' && p.length > 3) {
-        return 'https://ublockorigin.github.io/uAssets/' + p.slice(3).join('/') + u.search;
+        const rel = p.slice(3).join('/');
+        if (THIRDPARTIES_PAGES[rel]) {
+          return UASSETS_PAGES + THIRDPARTIES_PAGES[rel] + u.search;
+        }
+        if (rel.startsWith('thirdparties/')) return null; // no flat Pages twin
+        return UASSETS_PAGES + rel + u.search;
       }
     } else if (u.hostname === 'ublockorigin.github.io' && u.pathname.startsWith('/uAssets/')) {
-      return (
-        'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/' +
-        u.pathname.slice('/uAssets/'.length) +
-        u.search
-      );
+      const rel = u.pathname.slice('/uAssets/'.length);
+      const rawRel = THIRDPARTIES_RAW[rel] || rel;
+      return UASSETS_RAW + rawRel + u.search;
     }
   } catch (_) {}
   return null;

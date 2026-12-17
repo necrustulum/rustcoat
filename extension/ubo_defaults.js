@@ -21,18 +21,29 @@ export const ALLOWED_LIST_HOSTS = new Set([
 // GitHub Pages uAssets -> canonical GitHub repository (uBlockOrigin/uAssets
 // master): same files, served from the project's own repo (commit history,
 // transparency) instead of the Pages CDN.
+const THIRDPARTIES_RAW = {
+  'thirdparties/easylist.txt': 'thirdparties/easylist/easylist.txt',
+  'thirdparties/easyprivacy.txt': 'thirdparties/easylist/easyprivacy.txt',
+};
+const THIRDPARTIES_PAGES = {
+  'thirdparties/easylist/easylist.txt': 'thirdparties/easylist.txt',
+  'thirdparties/easylist/easyprivacy.txt': 'thirdparties/easyprivacy.txt',
+};
+const UASSETS_RAW = 'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/';
+const UASSETS_PAGES = 'https://ublockorigin.github.io/uAssets/';
+
 export function canonicalizeListUrl(u) {
   try {
     const x = new URL(u);
-    // Only `filters/*` exist in the uAssets git repo. `thirdparties/*`
-    // (easylist/easyprivacy builds) exist only on the GitHub Pages output,
-    // so rewriting those to raw.githubusercontent.com yields 404 (verified
-    // live: Pages 200 / raw 404).
-    if (
-      x.hostname === 'ublockorigin.github.io' &&
-      x.pathname.startsWith('/uAssets/filters/')
-    ) {
-      return 'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/' + x.pathname.slice('/uAssets/'.length) + x.search;
+    // filters/* live at the same path in the repo, but thirdparties builds
+    // live under thirdparties/easylist/ on master while Pages serves them
+    // flat (thirdparties/easylist.txt) — verified live: raw flat path 404,
+    // raw thirdparties/easylist/easylist.txt 200, Pages flat 200 (content
+    // differs only in the "! Last modified:" header).
+    if (x.hostname === 'ublockorigin.github.io' && x.pathname.startsWith('/uAssets/')) {
+      const rel = x.pathname.slice('/uAssets/'.length);
+      if (rel.startsWith('filters/')) return UASSETS_RAW + rel + x.search;
+      if (THIRDPARTIES_RAW[rel]) return UASSETS_RAW + THIRDPARTIES_RAW[rel] + x.search;
     }
   } catch (_) {}
   return u;

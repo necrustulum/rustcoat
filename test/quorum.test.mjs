@@ -13,6 +13,17 @@ const PAGES = 'https://ublockorigin.github.io/uAssets/filters/filters.txt';
 
 ok(mirrorUrlFor(RAW) === PAGES, 'raw -> pages mirror');
 ok(mirrorUrlFor(PAGES) === RAW, 'pages -> raw mirror');
+ok(
+  mirrorUrlFor('https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/thirdparties/easylist/easylist.txt') ===
+    'https://ublockorigin.github.io/uAssets/thirdparties/easylist.txt',
+  'thirdparties raw (nested path) -> pages flat mirror'
+);
+ok(
+  mirrorUrlFor('https://ublockorigin.github.io/uAssets/thirdparties/easyprivacy.txt') ===
+    'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/thirdparties/easylist/easyprivacy.txt',
+  'thirdparties pages flat -> raw nested mirror'
+);
+ok(mirrorUrlFor('https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/thirdparties/pgl.yoyo.org/x.txt') === null, 'unmapped thirdparties has no mirror');
 ok(mirrorUrlFor('https://filters.adtidy.org/extension/ublock/filters/1.txt') === null, 'adguard has no mirror');
 ok(mirrorUrlFor('https://not-a-url') === null, 'garbage url');
 ok(normalizeListText('a\r\nb  \r\n') === 'a\nb', 'crlf/trailing normalization');
