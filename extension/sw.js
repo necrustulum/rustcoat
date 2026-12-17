@@ -1,0 +1,957 @@
+// Adblock Rust — MV3 service worker (ES module, v0.4).
+// - adblock-rust WASM engine: cosmetic filtering (hide selectors, generic
+//   class/id hiding, per-site user-hide rules) from the same filter lists.
+// - network blocking is declarative: static DNR rulesets generated at build
+//   time by tools/dnr-builder (MV3 forbids blocking webRequest).
+// - per-site allowlist: session allowAllRequests rules + stored list.
+// - blocking page link: observes main_frame navigations via read-only
+//   webRequest so the blocked.html page knows which URL was blocked.
+
+import init, { Engine, engine_version, adblock_version } from './pkg/adblock_wasm.js';
+import { cssFromSelectors, isSafeSelector } from './sanitize.js';
+import { refreshLists } from './lists.js';
+import { dynamicRulesFromLists, buildRemovedAllowRules, LIVE_ID_START, LIVE_ID_END } from './dnr_live.js';
+import { UBO_ASSETS_URL, pickDefaultAssets, sourcesWithExtras } from './ubo_defaults.js';
+import { parseScriptletRules, selectScriptlets } from './scriptlets.js';
+import { runScriptlets } from './scriptlet_runner.js';
+import { quorumCheck } from './quorum.js';
+import { verifySignedManifest, acceptManifestVersion } from './signed_manifest.js';
+
+const FALLBACK_LIST_SOURCES = [
+  { name: 'EasyList', url: 'https://easylist.to/easylist/easylist.txt' },
+  { name: 'EasyPrivacy', url: 'https://easylist.to/easylist/easyprivacy.txt' },
+  { name: 'AdGuard Russian', url: 'https://filters.adtidy.org/extension/ublock/filters/1.txt' },
+  { name: 'uBlock filters', url: 'https://ublockorigin.github.io/uAssets/filters/filters.txt' },
+  { name: 'uBlock Badware', url: 'https://ublockorigin.github.io/uAssets/filters/badware.txt' },
+  { name: 'uBlock Privacy', url: 'https://ublockorigin.github.io/uAssets/filters/privacy.txt' },
+  { name: 'uBlock Quick fixes', url: 'https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt' },
+  { name: 'uBlock Unbreak', url: 'https://ublockorigin.github.io/uAssets/filters/unbreak.txt' },
+];
+// uBO-default mode: sources resolved at runtime from uBlock's assets.json
+// (entries with off !== true); falls back to last stored sources, then to
+// FALLBACK_LIST_SOURCES. The resolved list is disclosed in getState.
+const LIST_SOURCES_KEY = 'listSourcesV1';
+let listSources = null;
+let forceListsNext = false;
+const LIST_TTL_MS = 24 * 60 * 60 * 1000;
+const LIST_CACHE_KEY = 'listCacheV1';
+const LIST_META_KEY = 'listMetaV1';
+const DIAG_KEY = 'diagLogV1';
+const DIAG_MAX = 120;
+// Live network layer: security domain lists re-fetched on an alarm and
+// converted to dynamic DNR block rules (Chrome 121+: 30k safe dynamic).
+// Spam404 was dropped from the live set (uBO-issues#1766, low activity);
+// an active list (NoCoin last commit 2026-09) stays. Live rules own dynamic
+// ids LIVE_ID_START..LIVE_ID_END only.
+const DNR_LIVE_SOURCES = [
+  'https://ublockorigin.github.io/uAssets/filters/badware.txt',
+  'https://ublockorigin.github.io/uAssets/filters/privacy.txt',
+  'https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/nocoin.txt',
+];
+const DNR_FETCH_MAX_BYTES = 12 * 1024 * 1024;
+const DNR_LIVE_KEY = 'dnrLiveV1';
+const STATIC_SCRIPTLET_ID = 'abrs-static';
+const DNR_LIVE_ALARM = 'dnrLive';
+const DNR_LIVE_PERIOD_MIN = 360;
+const DNR_LIVE_CHUNK = 4000;
+const ALLOWLIST_KEY = 'allowlist';
+const USER_HIDE_KEY = 'userHide';
+const ENGINE_DB = 'adblock-rust';
+const ENGINE_STORE = 'engines';
+const ENGINE_CACHE_KEY = 'engineV1';
+
+let wasmReady = false;
+let wasmAdblockVersion = '';
+let engine = null;
+let enginePromise = null;
+let scriptletRules = [];
+
+// Diagnostics ring buffer (shown in popup "Диагностика / логи").
+async function diag(msg) {
+  try {
+    const s = await storageGet(DIAG_KEY);
+    const arr = Array.isArray(s[DIAG_KEY]) ? s[DIAG_KEY] : [];
+    arr.push({ t: Date.now(), m: String(msg).slice(0, 240) });
+    if (arr.length > DIAG_MAX) arr.splice(0, arr.length - DIAG_MAX);
+    await storageSet({ [DIAG_KEY]: arr });
+  } catch (_) {}
+}
+let listsMeta = { count: 0, chars: 0, ts: 0 };
+let engineMs = 0;
+const lastNavByTab = new Map();
+const pendingProcedural = new Map();
+
+function storageGet(keys) {
+  return new Promise((resolve) => chrome.storage.local.get(keys, resolve));
+}
+function storageSet(obj) {
+  return new Promise((resolve) => chrome.storage.local.set(obj, resolve));
+}
+
+function openDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(ENGINE_DB, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(ENGINE_STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbGet(key) {
+  const db = await openDb();
+  return new Promise((resolve) => {
+    const tx = db.transaction(ENGINE_STORE, 'readonly');
+    const r = tx.objectStore(ENGINE_STORE).get(key);
+    r.onsuccess = () => resolve(r.result || null);
+    r.onerror = () => resolve(null);
+  });
+}
+
+async function idbPut(key, value) {
+  const db = await openDb();
+  return new Promise((resolve) => {
+    const tx = db.transaction(ENGINE_STORE, 'readwrite');
+    tx.objectStore(ENGINE_STORE).put(value, key);
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => resolve(false);
+  });
+}
+
+async function fetchText(url, maxBytes = DNR_FETCH_MAX_BYTES) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 30000);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const len = Number(res.headers.get('content-length') || 0);
+    if (len > maxBytes) throw new Error('response too large');
+    if (!res.body || typeof res.body.getReader !== 'function') {
+      const text = await res.text();
+      if (text.length > maxBytes) throw new Error('response too large');
+      return text;
+    }
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch (_) {}
+        throw new Error('response too large');
+      }
+      chunks.push(value);
+    }
+    const buf = new Uint8Array(total);
+    let off = 0;
+    for (const c of chunks) {
+      buf.set(c, off);
+      off += c.byteLength;
+    }
+    return new TextDecoder('utf-8').decode(buf);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function resolveListSources() {
+  if (listSources) return listSources;
+  try {
+    const text = await fetchText(UBO_ASSETS_URL, 512 * 1024);
+    const picked = pickDefaultAssets(JSON.parse(text));
+    if (picked.length) {
+      listSources = sourcesWithExtras(picked);
+      await storageSet({ [LIST_SOURCES_KEY]: { ts: Date.now(), sources: listSources } }).catch(() => {});
+      return listSources;
+    }
+  } catch (e) {
+    console.warn('uBO assets fetch failed', e && e.message);
+  }
+  try {
+    const stored = (await storageGet(LIST_SOURCES_KEY))[LIST_SOURCES_KEY];
+    if (stored && Array.isArray(stored.sources) && stored.sources.length) {
+      listSources = stored.sources;
+      return listSources;
+    }
+  } catch (_) {}
+  listSources = FALLBACK_LIST_SOURCES;
+  return listSources;
+}
+
+async function getLists() {
+  const stored = (await storageGet(LIST_CACHE_KEY))[LIST_CACHE_KEY] || { ts: 0, lists: {} };
+  const res = await refreshLists({
+    sources: await resolveListSources(),
+    cache: stored,
+    now: Date.now(),
+    ttlMs: LIST_TTL_MS,
+    fetchText,
+  });
+  try {
+    const tim = res.timings || {};
+    const ms = Object.values(tim);
+    const slow = Object.entries(tim)
+      .filter(([, v]) => v > 1500)
+      .map(([u, v]) => hostOf(u) + ' ' + v + 'ms');
+    await diag(
+      'lists: ' + res.urls.length + ' ok' + (res.failed.length ? ', ' + res.failed.length + ' failed' : '') +
+        (res.changed ? ', updated' : ', cache') +
+        (ms.length ? ', fetch ' + Math.max(...ms) + 'ms max' : '') +
+        (slow.length ? '; slow: ' + slow.join(', ') : '')
+    );
+  } catch (_) {}
+  if (res.fromCache.length || res.failed.length) {
+    console.warn('list fetch failed', { fromCache: res.fromCache, failed: res.failed });
+  }
+  // Anomaly gate (fail-closed, level 1): a >50% change of the joined list size
+  // against the previous refresh withholds the new lists and keeps the cached
+  // ones until the user confirms (popup "Подтвердить" -> confirmUpdates).
+  if (res.changed) {
+    const bytes = res.joined.length;
+    let sha256 = null;
+    try {
+      const dg = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(res.joined));
+      sha256 = Array.from(new Uint8Array(dg))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    } catch (_) {}
+    // Level 2: for lists with an independent mirror (uAssets raw <-> Pages)
+    // fetch the mirror too; a content mismatch marks the update suspicious.
+    const quorum = await quorumCheck(
+      res.urls.map((u) => ({ url: u, text: res.lists[u] })),
+      fetchText
+    ).catch(() => null);
+    const quorumMismatch = !!(quorum && quorum.mismatched.length > 0);
+    const prev = (await storageGet(LIST_META_KEY))[LIST_META_KEY] || null;
+    const suspicious =
+      !forceListsNext &&
+      (quorumMismatch || (!(prev && prev.bytes > 0) ? false : bytes > prev.bytes * 1.5 || bytes < prev.bytes * 0.5));
+    if (suspicious) {
+      await storageSet({
+        [LIST_META_KEY]: Object.assign({}, prev, {
+          anomaly: true,
+          quorum: quorum || null,
+          withheld: { ts: Date.now(), bytes, sha256, lists: res.urls.length, quorumMismatch },
+        }),
+      }).catch(() => {});
+      const cachedUrls = Object.keys(stored.lists || {});
+      return { joined: cachedUrls.map((u) => stored.lists[u]).join('\n'), urls: cachedUrls };
+    }
+    try {
+      await storageSet({ [LIST_CACHE_KEY]: res.next });
+    } catch (e) {
+      // storage.local quota exceeded: keep the in-memory lists, don't fail the
+      // engine build because of a cache write error.
+      console.warn('list cache write failed', e && e.message);
+    }
+    forceListsNext = false;
+    await storageSet({
+      [LIST_META_KEY]: {
+        ts: Date.now(),
+        bytes,
+        sha256,
+        anomaly: false,
+        withheld: null,
+        quorum: quorum || null,
+        failed: res.failed.length,
+        lists: res.urls.length,
+      },
+    }).catch(() => {});
+  } else if (!(await storageGet(LIST_META_KEY))[LIST_META_KEY]) {
+    try {
+      const bytes = res.joined.length;
+      let sha256 = null;
+      try {
+        const dg = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(res.joined));
+        sha256 = Array.from(new Uint8Array(dg))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
+      } catch (_) {}
+      await storageSet({
+        [LIST_META_KEY]: { ts: Date.now(), bytes, sha256, anomaly: false, withheld: null, lists: res.urls.length },
+      });
+    } catch (_) {}
+  }
+  return { joined: res.joined, urls: res.urls };
+}
+
+async function buildEngine() {
+  const t0 = Date.now();
+  const { joined, urls } = await getLists();
+  if (!joined) throw new Error('no filter lists available');
+  // adblock-rust 0.13.x bumps its DAT serialized format on minor releases, so
+  // the cached engine is keyed by the adblock crate version too: a mismatch
+  // rebuilds from list text instead of deserializing incompatible bytes.
+  const key = urls.join(',') + ':' + joined.length + ':' + wasmAdblockVersion;
+  let eng = null;
+  let mode = 'build';
+  try {
+    const cached = await idbGet(ENGINE_CACHE_KEY);
+    if (cached && cached.key === key && cached.bytes) {
+      eng = Engine.deserialize(new Uint8Array(cached.bytes));
+      mode = 'deserialize';
+    }
+  } catch (_) {
+    eng = null;
+  }
+  if (!eng) {
+    eng = Engine.from_rules(joined, true);
+    try {
+      const bytes = eng.serialize();
+      await idbPut(ENGINE_CACHE_KEY, { key, bytes: bytes.buffer });
+    } catch (_) {}
+  }
+  engine = eng;
+  engineMs = Date.now() - t0;
+  await diag(
+    'engine ' + mode + ' ' + engineMs + 'ms (' + urls.length + ' lists, ' + joined.length + ' chars, wasm ' + wasmAdblockVersion + ')'
+  );
+  listsMeta = { count: urls.length, chars: joined.length, ts: Date.now() };
+  try {
+    scriptletRules = parseScriptletRules(joined);
+  } catch (_) {
+    scriptletRules = [];
+  }
+}
+
+async function ensureEngine() {
+  if (engine) return engine;
+  if (!enginePromise) {
+    enginePromise = (async () => {
+      if (!wasmReady) {
+        await init();
+        wasmReady = true;
+        try {
+          wasmAdblockVersion = adblock_version();
+        } catch (_) {}
+      }
+      await buildEngine();
+      return engine;
+    })().catch((e) => {
+      enginePromise = null;
+      void diag('engine error: ' + String((e && e.message) || e));
+      throw e;
+    });
+  }
+  return enginePromise;
+}
+
+// --- live dynamic DNR rules (auto-updating network layer) -------------------
+
+async function refreshDynamicRules(force = false) {
+  const tLive = Date.now();
+  const prevMeta = (await storageGet(DNR_LIVE_KEY))[DNR_LIVE_KEY] || { ts: 0, count: 0 };
+  let metaDomains = null;
+  let metaAllowCount = 0;
+  const texts = [];
+  const entries = [];
+  const failed = [];
+  // Parallel fetch: 3 lists over the network, sequential was needlessly slow.
+  const fetched = await Promise.all(
+    DNR_LIVE_SOURCES.map(async (url) => {
+      try {
+        return { url, text: await fetchText(url) };
+      } catch (_) {
+        return { url, error: true };
+      }
+    })
+  );
+  for (const f of fetched) {
+    if (typeof f.text === 'string') {
+      texts.push(f.text);
+      entries.push({ url: f.url, text: f.text });
+    } else {
+      failed.push(f.url);
+    }
+  }
+  if (!texts.length) {
+    await diag('live DNR: all ' + DNR_LIVE_SOURCES.length + ' sources failed');
+    await storageSet({
+      [DNR_LIVE_KEY]: Object.assign({}, prevMeta, { failed, lastAttempt: Date.now(), error: 'all sources failed' }),
+    });
+    return { ok: false, error: 'all sources failed', failed };
+  }
+  let built;
+  try {
+    built = dynamicRulesFromLists(texts, 29000);
+  } catch (e) {
+    await storageSet({
+      [DNR_LIVE_KEY]: Object.assign({}, prevMeta, { failed, lastAttempt: Date.now(), error: String(e && e.message) }),
+    });
+    return { ok: false, error: String(e && e.message), failed };
+  }
+  const liveBytes = texts.reduce((a, t) => a + t.length, 0);
+  // Outage (some source failed) is NOT tampering: skip the anomaly gate and
+  // mark the update partial instead; gate only on complete fetches.
+  const quorum = failed.length === 0 ? await quorumCheck(entries, fetchText).catch(() => null) : null;
+  const quorumMismatch = !!(quorum && quorum.mismatched.length > 0);
+  const suspicious =
+    !force &&
+    failed.length === 0 &&
+    (quorumMismatch ||
+      (!!(prevMeta && prevMeta.count > 0) &&
+        (built.rules.length > prevMeta.count * 1.3 ||
+          built.rules.length < prevMeta.count * 0.7 ||
+          (prevMeta.bytes > 0 && (liveBytes > prevMeta.bytes * 1.5 || liveBytes < prevMeta.bytes * 0.5)))));
+  if (suspicious) {
+    let withheldSha = null;
+    try {
+      const dg = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texts.join('\n')));
+      withheldSha = Array.from(new Uint8Array(dg))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    } catch (_) {}
+    await diag('live DNR: suspicious update withheld (mismatch=' + quorumMismatch + ', failed=' + failed.length + ')');
+    await storageSet({
+      [DNR_LIVE_KEY]: Object.assign({}, prevMeta, {
+        anomaly: true,
+        quorum: quorum || null,
+        withheld: { ts: Date.now(), count: built.rules.length, bytes: liveBytes, sha256: withheldSha, quorumMismatch },
+        lastAttempt: Date.now(),
+      }),
+    }).catch(() => {});
+    return { ok: false, error: 'suspicious update withheld', withheld: true };
+  }
+  try {
+    const newDomains = built.rules.map((r) => r.condition.urlFilter.slice(2, -1));
+    const newSet = new Set(newDomains);
+    const prevDomains = Array.isArray(prevMeta.domains) ? prevMeta.domains : [];
+    const removed = prevDomains.filter((h) => !newSet.has(h));
+    const allowRules = buildRemovedAllowRules(removed, 500);
+    const allRules = built.rules.concat(allowRules);
+    const existing = await chrome.declarativeNetRequest.getDynamicRules();
+    // Delete only live-owned rules (id range), never user/$tag rules >= USER_ID_START.
+    const removeRuleIds = existing
+      .map((r) => r.id)
+      .filter((id) => id >= LIVE_ID_START && id <= LIVE_ID_END);
+    await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds });
+    for (let i = 0; i < allRules.length; i += DNR_LIVE_CHUNK) {
+      await chrome.declarativeNetRequest.updateDynamicRules({
+        addRules: allRules.slice(i, i + DNR_LIVE_CHUNK),
+      });
+    }
+    await diag(
+      'live DNR: ' + built.rules.length + ' block + ' + allowRules.length + ' allow in ' + (Date.now() - tLive) + 'ms' +
+        (failed.length ? ', failed ' + failed.length : '') +
+        (quorum ? ', quorum v' + quorum.verified + '/m' + quorum.mismatched.length + '/u' + quorum.unavailable.length : '')
+    );
+    metaDomains = newDomains;
+    metaAllowCount = allowRules.length;
+  } catch (e) {
+    await storageSet({
+      [DNR_LIVE_KEY]: Object.assign({}, prevMeta, { failed, lastAttempt: Date.now(), error: String(e && e.message) }),
+    });
+    return { ok: false, error: String(e && e.message), failed };
+  }
+  let sha256 = null;
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texts.join('\n')));
+    sha256 = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch (_) {}
+  const bytes = texts.reduce((a, t) => a + t.length, 0);
+  // Anomaly hint (journal, not protection): a 10x jump/drop of the rule count
+  // or the first appearance of a list after partial download flags the update.
+  const anomaly =
+    !!(prevMeta && prevMeta.sha256 && prevMeta.sha256 !== sha256 && prevMeta.count > 0) &&
+    (built.rules.length > prevMeta.count * 10 || built.rules.length * 10 < prevMeta.count);
+  const meta = {
+    ts: Date.now(),
+    count: built.rules.length,
+    skipped: built.skipped,
+    failed,
+    sha256,
+    bytes,
+    anomaly: false,
+    withheld: null,
+    quorum: quorum || null,
+    partial: failed.length > 0,
+    domains: metaDomains || prevMeta.domains || [],
+    allowCount: metaAllowCount,
+    error: null,
+  };
+  await storageSet({ [DNR_LIVE_KEY]: meta });
+  return { ok: true, meta };
+}
+
+// --- level-4 signed manifest (dormant until a hosted manifest exists) -------
+// Set SIGNED_MANIFEST_URL to a hosted manifest JSON and embed the raw 32-byte
+// Ed25519 public key (base64) to enable. The manifest lists {url, sha256} and
+// is checked against storage for monotonic version + expiry.
+const SIGNED_MANIFEST_URL = '';
+const SIGNED_MANIFEST_PUBKEY_B64 = '';
+const SIGNED_MANIFEST_KEY = 'signedManifestV1';
+
+async function refreshSignedManifest() {
+  if (!SIGNED_MANIFEST_URL || !SIGNED_MANIFEST_PUBKEY_B64) return { ok: false, disabled: true };
+  const prev = (await storageGet(SIGNED_MANIFEST_KEY))[SIGNED_MANIFEST_KEY] || null;
+  try {
+    const res = await fetch(SIGNED_MANIFEST_URL, { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const text = await res.text();
+    const sigRes = await fetch(SIGNED_MANIFEST_URL + '.sig', { cache: 'no-store' });
+    if (!sigRes.ok) throw new Error('sig HTTP ' + sigRes.status);
+    const sigB64 = (await sigRes.text()).trim();
+    const v = await verifySignedManifest(text, sigB64, SIGNED_MANIFEST_PUBKEY_B64);
+    if (!v.ok) throw new Error('verify: ' + v.error);
+    const acc = acceptManifestVersion(prev && prev.version, v.manifest);
+    if (!acc.accept) throw new Error('rejected: ' + acc.reason);
+    await storageSet({
+      [SIGNED_MANIFEST_KEY]: { version: v.manifest.version, ts: Date.now(), lists: v.manifest.lists, lastError: null },
+    });
+    return { ok: true, version: v.manifest.version };
+  } catch (e) {
+    const err = String((e && e.message) || e);
+    await storageSet({
+      [SIGNED_MANIFEST_KEY]: Object.assign({}, prev || {}, { lastError: err, lastAttempt: Date.now() }),
+    }).catch(() => {});
+    return { ok: false, error: err };
+  }
+}
+
+function ensureDnrAlarm() {
+  try {
+    chrome.alarms.create(DNR_LIVE_ALARM, {
+      delayInMinutes: 1,
+      periodInMinutes: DNR_LIVE_PERIOD_MIN,
+    });
+  } catch (_) {}
+}
+
+async function cosmeticResources(url) {
+  const eng = await ensureEngine();
+  return JSON.parse(eng.url_cosmetic_resources(url));
+}
+
+function hostOf(url) {
+  try {
+    return new URL(url).hostname;
+  } catch (_) {
+    return '';
+  }
+}
+
+async function cosmeticEnabled() {
+  return gating.cosmeticEnabled;
+}
+
+// --- per-site allowlist (session allowAllRequests rules) ---------------------
+
+async function getAllowlist() {
+  const s = await storageGet(ALLOWLIST_KEY);
+  return Array.isArray(s[ALLOWLIST_KEY]) ? s[ALLOWLIST_KEY] : [];
+}
+
+async function syncAllowSessionRules() {
+  const allowlist = await getAllowlist();
+  let existing = [];
+  try {
+    existing = await chrome.declarativeNetRequest.getSessionRules();
+  } catch (_) {}
+  const removeRuleIds = existing.map((r) => r.id);
+  const addRules = allowlist.slice(0, 1000).map((host, i) => ({
+    id: i + 1,
+    priority: 1000,
+    action: { type: 'allowAllRequests' },
+    condition: { requestDomains: [host], resourceTypes: ['main_frame'] },
+  }));
+  await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds, addRules });
+}
+
+async function setSiteAllowed(host, allowed) {
+  if (!host) return;
+  let allowlist = await getAllowlist();
+  if (allowed) {
+    if (!allowlist.includes(host)) allowlist.push(host);
+  } else {
+    allowlist = allowlist.filter((h) => h !== host);
+  }
+  await storageSet({ [ALLOWLIST_KEY]: allowlist });
+  await syncAllowSessionRules();
+}
+
+async function isSiteAllowed(host) {
+  if (!host) return false;
+  return gating.allowlist.some((h) => host === h || host.endsWith('.' + h));
+}
+
+// In-memory gating cache (cosmeticEnabled + allowlist) so the document_start
+// scriptlet path does not wait on chrome.storage round-trips. Kept in sync by
+// storage.onChanged and reloaded on startup.
+const gating = { cosmeticEnabled: true, allowlist: [] };
+async function loadGating() {
+  try {
+    const s = await storageGet(['cosmeticEnabled', ALLOWLIST_KEY]);
+    gating.cosmeticEnabled = s.cosmeticEnabled !== false;
+    gating.allowlist = Array.isArray(s[ALLOWLIST_KEY]) ? s[ALLOWLIST_KEY] : [];
+  } catch (_) {}
+}
+void loadGating().then(() => syncScriptletRegistration()).catch(() => {});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') return;
+  if (changes.cosmeticEnabled) gating.cosmeticEnabled = changes.cosmeticEnabled.newValue !== false;
+  if (changes[ALLOWLIST_KEY]) {
+    const v = changes[ALLOWLIST_KEY].newValue;
+    gating.allowlist = Array.isArray(v) ? v : [];
+  }
+  if (changes.cosmeticEnabled || changes[ALLOWLIST_KEY]) void syncScriptletRegistration();
+});
+
+// Static MAIN-world scriptlet bundle (extension/scriptlets_static.js, built by
+// tools/build-scriptlets.mjs from the build-time lists) is injected by the
+// browser itself at document_start — no service-worker wake-up per navigation.
+// cosmeticEnabled toggles the registration; the per-site allowlist becomes
+// excludeMatches. Rules from lists updated after the build still go through
+// the runtime executeScript fallback.
+async function syncScriptletRegistration() {
+  try {
+    const existing = await chrome.scripting.getRegisteredContentScripts();
+    if (existing.some((s) => s.id === STATIC_SCRIPTLET_ID)) {
+      await chrome.scripting.unregisterContentScripts({ ids: [STATIC_SCRIPTLET_ID] });
+    }
+    if (!gating.cosmeticEnabled) return;
+    const excludeMatches = [];
+    for (const h of gating.allowlist) {
+      excludeMatches.push('*://' + h + '/*', '*://*.' + h + '/*');
+    }
+    await chrome.scripting.registerContentScripts([
+      {
+        id: STATIC_SCRIPTLET_ID,
+        js: ['scriptlets_static.js'],
+        matches: ['<all_urls>'],
+        excludeMatches,
+        runAt: 'document_start',
+        world: 'MAIN',
+        allFrames: true,
+        persistAcrossSessions: true,
+      },
+    ]);
+  } catch (e) {
+    console.warn('scriptlet registration failed', e && e.message);
+  }
+}
+
+async function getUserHide() {
+  const s = await storageGet(USER_HIDE_KEY);
+  return s[USER_HIDE_KEY] && typeof s[USER_HIDE_KEY] === 'object' ? s[USER_HIDE_KEY] : {};
+}
+
+// --- cosmetic: per-document CSS injection on navigation ---------------------
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status === 'complete' && pendingProcedural.has(tabId)) {
+    const rules = pendingProcedural.get(tabId);
+    pendingProcedural.delete(tabId);
+    if (rules.length && tab.url && /^https?:/i.test(tab.url)) {
+      chrome.tabs.sendMessage(tabId, { type: 'procedural', rules }).catch(() => {});
+    }
+    return;
+  }
+  if (changeInfo.status !== 'loading' || !tab.url || !/^https?:/i.test(tab.url)) return;
+  void (async () => {
+    try {
+      if (!(await cosmeticEnabled())) return;
+      const host = hostOf(tab.url);
+      if (await isSiteAllowed(host)) return;
+      const scBatch = selectScriptlets(scriptletRules, host);
+      if (scBatch.length) {
+        try {
+          await chrome.scripting.executeScript({
+            target: { tabId, allFrames: true },
+            func: runScriptlets,
+            args: [scBatch],
+            world: 'MAIN',
+            injectImmediately: true,
+          });
+        } catch (_) {}
+      }
+      const selectors = [];
+      let procedural = [];
+      try {
+        const res = await cosmeticResources(tab.url);
+        selectors.push(...Array.from(res.hide_selectors || []));
+        if (Array.isArray(res.procedural_actions)) procedural = res.procedural_actions;
+      } catch (_) {}
+      const userHide = await getUserHide();
+      if (Array.isArray(userHide[host])) selectors.push(...userHide[host]);
+      if (selectors.length) {
+        await chrome.scripting.insertCSS({
+          target: { tabId },
+          css: cssFromSelectors(selectors),
+        });
+      }
+      if (procedural.length) {
+        pendingProcedural.set(tabId, procedural);
+        try {
+          await chrome.tabs.sendMessage(tabId, { type: 'procedural', rules: procedural });
+          pendingProcedural.delete(tabId);
+        } catch (_) {
+          // content script not ready yet at document_start: resent on 'complete'.
+        }
+      }
+    } catch (_) {}
+  })();
+});
+
+// --- read-only navigation observer (for the blocking page) ------------------
+
+chrome.webRequest.onBeforeRequest.addListener(
+  (details) => {
+    if (details.type === 'main_frame') {
+      lastNavByTab.set(details.tabId, details.url);
+      if (lastNavByTab.size > 500) lastNavByTab.clear();
+    }
+  },
+  { urls: ['<all_urls>'], types: ['main_frame'] }
+);
+
+// --- network toggle (enable/disable all static DNR rulesets) -----------------
+
+function rulesetIds() {
+  const m = chrome.runtime.getManifest();
+  const rr = (m.declarative_net_request && m.declarative_net_request.rule_resources) || [];
+  return rr.map((r) => r.id);
+}
+
+async function setNetworkEnabled(on) {
+  const ids = rulesetIds();
+  await chrome.declarativeNetRequest.updateEnabledRulesets(
+    on ? { enableRulesetIds: ids } : { disableRulesetIds: ids }
+  );
+  await storageSet({ networkEnabled: !!on });
+}
+
+async function getState() {
+  const s = await storageGet(['networkEnabled', 'cosmeticEnabled', DNR_LIVE_KEY, LIST_META_KEY, SIGNED_MANIFEST_KEY, DIAG_KEY]);
+  const enabled = await chrome.declarativeNetRequest.getEnabledRulesets();
+  let dynamicCount = 0;
+  try {
+    dynamicCount = (await chrome.declarativeNetRequest.getDynamicRules()).length;
+  } catch (_) {}
+  const manifest = chrome.runtime.getManifest();
+  const rr = (manifest.declarative_net_request && manifest.declarative_net_request.rule_resources) || [];
+  return {
+    ready: !!engine,
+    wasmVersion: wasmReady ? engine_version() : null,
+    adblockVersion: wasmAdblockVersion || null,
+    engineMs,
+    lists: {
+      count: listsMeta.count,
+      chars: listsMeta.chars,
+      sources: (listSources || FALLBACK_LIST_SOURCES).map((l) => l.name),
+      scriptlets: scriptletRules.length,
+      meta: s[LIST_META_KEY] || null,
+    },
+    networkEnabled: enabled.length > 0,
+    cosmeticEnabled: s.cosmeticEnabled !== false,
+    rulesets: { enabled: enabled.length, total: rr.length },
+    dnrLive: Object.assign({ dynamicCount }, s[DNR_LIVE_KEY] || {}),
+    signedManifest: SIGNED_MANIFEST_URL ? s[SIGNED_MANIFEST_KEY] || null : null,
+    logs: Array.isArray(s[DIAG_KEY]) ? s[DIAG_KEY] : [],
+    allowlist: await getAllowlist(),
+  };
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  void (async () => {
+    const s = await storageGet(['networkEnabled', 'cosmeticEnabled']);
+    const init = {};
+    if (s.networkEnabled === undefined) init.networkEnabled = true;
+    if (s.cosmeticEnabled === undefined) init.cosmeticEnabled = true;
+    if (Object.keys(init).length) await storageSet(init);
+    await syncAllowSessionRules();
+    ensureDnrAlarm();
+    void refreshDynamicRules().catch(() => {});
+    void syncScriptletRegistration();
+    try {
+      await chrome.declarativeNetRequest.setExtensionActionOptions({
+        displayActionCountAsBadgeText: true,
+      });
+    } catch (_) {}
+  })();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  void syncAllowSessionRules().catch(() => {});
+  ensureDnrAlarm();
+  void refreshDynamicRules().catch(() => {});
+  void syncScriptletRegistration();
+});
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm && alarm.name === DNR_LIVE_ALARM) {
+    void refreshDynamicRules().catch(() => {});
+    void refreshSignedManifest();
+  }
+});
+
+// --- messaging ----------------------------------------------------------------
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || !msg.type) return undefined;
+
+  if (msg.type === 'genericHide') {
+    void (async () => {
+      try {
+        if (!sender.tab || !(await cosmeticEnabled())) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const host = hostOf(msg.url || '');
+        if (await isSiteAllowed(host)) {
+          sendResponse({ ok: true, count: 0 });
+          return;
+        }
+        const res = await cosmeticResources(msg.url || '');
+        if (res.generichide || !Array.isArray(msg.classes) || !Array.isArray(msg.ids)) {
+          sendResponse({ ok: true, count: 0 });
+          return;
+        }
+        const selectors = JSON.parse(
+          engine.hidden_class_id_selectors(
+            JSON.stringify(msg.classes),
+            JSON.stringify(msg.ids),
+            JSON.stringify(Array.from(res.exceptions || []))
+          )
+        );
+        if (selectors && selectors.length) {
+          const target = { tabId: sender.tab.id };
+          if (typeof sender.frameId === 'number') target.frameIds = [sender.frameId];
+          await chrome.scripting.insertCSS({ target, css: cssFromSelectors(selectors) });
+        }
+        sendResponse({ ok: true, count: selectors ? selectors.length : 0 });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e && e.message) });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === 'getState') {
+    getState().then(sendResponse).catch((e) => sendResponse({ error: String(e && e.message) }));
+    return true;
+  }
+
+  if (msg.type === 'setNetwork') {
+    setNetworkEnabled(!!msg.value)
+      .then(() => getState())
+      .then(sendResponse)
+      .catch((e) => sendResponse({ error: String(e && e.message) }));
+    return true;
+  }
+
+  if (msg.type === 'setCosmetic') {
+    storageSet({ cosmeticEnabled: !!msg.value })
+      .then(() => getState())
+      .then(sendResponse);
+    return true;
+  }
+
+  if (msg.type === 'allowSite' || msg.type === 'disallowSite') {
+    setSiteAllowed(String(msg.host || ''), msg.type === 'allowSite')
+      .then(() => getState())
+      .then(sendResponse)
+      .catch((e) => sendResponse({ error: String(e && e.message) }));
+    return true;
+  }
+
+  if (msg.type === 'blockedInfo') {
+    sendResponse({
+      url: lastNavByTab.get(msg.tabId) || '',
+    });
+    return true;
+  }
+
+  if (msg.type === 'pickElement') {
+    void (async () => {
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: msg.tabId },
+          files: ['picker.js'],
+        });
+        sendResponse({ ok: true });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e && e.message) });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === 'pickerResult') {
+    void (async () => {
+      try {
+        const tab = sender.tab;
+        const host = hostOf((tab && tab.url) || '');
+        const selector = String(msg.selector || '').trim();
+        if (!host || !selector || !isSafeSelector(selector)) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const userHide = await getUserHide();
+        const list = Array.isArray(userHide[host]) ? userHide[host] : [];
+        if (!list.includes(selector)) list.push(selector);
+        userHide[host] = list;
+        await storageSet({ [USER_HIDE_KEY]: userHide });
+        if (tab && tab.id != null) {
+          try {
+            await chrome.scripting.insertCSS({
+              target: { tabId: tab.id },
+              css: cssFromSelectors([selector]),
+            });
+          } catch (_) {}
+        }
+        sendResponse({ ok: true, count: list.length });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e && e.message) });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === 'confirmUpdates') {
+    void (async () => {
+      try {
+        // Fail-closed order: keep the cached lists, only mark them stale
+        // (ts=0) so the next refresh refetches; if the network is down the
+        // cached lists remain and the engine is rebuilt from them.
+        forceListsNext = true;
+        const cur = (await storageGet(LIST_CACHE_KEY))[LIST_CACHE_KEY] || { ts: 0, lists: {} };
+        await storageSet({ [LIST_CACHE_KEY]: { ts: 0, lists: cur.lists || {} } });
+        engine = null;
+        enginePromise = null;
+        await ensureEngine();
+        await refreshDynamicRules(true).catch(() => {});
+        sendResponse(await getState());
+      } catch (e) {
+        sendResponse({ error: String(e && e.message) });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === 'reload') {
+    void (async () => {
+      try {
+        await storageSet({ [LIST_CACHE_KEY]: { ts: 0, lists: {} } });
+        await idbPut(ENGINE_CACHE_KEY, null);
+        engine = null;
+        enginePromise = null;
+        listSources = null; // re-resolve uBO defaults
+        await ensureEngine();
+        ensureDnrAlarm();
+        await refreshDynamicRules().catch(() => {});
+        void syncScriptletRegistration();
+        sendResponse(await getState());
+      } catch (e) {
+        sendResponse({ error: String(e && e.message) });
+      }
+    })();
+    return true;
+  }
+
+  return undefined;
+});

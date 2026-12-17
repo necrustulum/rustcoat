@@ -1,0 +1,58 @@
+{
+  "manifest_version": 3,
+  "name": "Adblock Rust (adblock-rust)",
+  "version": "0.7.10",
+  "description": "MV3 ad blocker: Brave's adblock-rust engine (WASM) for cosmetic filtering + converted declarativeNetRequest rulesets for network blocking.",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+  },
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "scripting",
+    "declarativeNetRequest",
+    "alarms",
+    "activeTab",
+    "webRequest"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "web_accessible_resources": [
+    {
+      "resources": ["blocked.html", "redirect/*"],
+      "matches": ["<all_urls>"]
+    }
+  ],
+  "background": {
+    "service_worker": "sw.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Adblock Rust"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["proc_lib.js", "content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      { "id": "dnr-0", "enabled": true, "path": "rules/dnr-0.json" },
+      { "id": "dnr-1", "enabled": true, "path": "rules/dnr-1.json" },
+      { "id": "dnr-2", "enabled": true, "path": "rules/dnr-2.json" },
+      { "id": "dnr-3", "enabled": true, "path": "rules/dnr-3.json" },
+      { "id": "dnr-4", "enabled": true, "path": "rules/dnr-4.json" },
+      { "id": "dnr-5", "enabled": true, "path": "rules/dnr-5.json" },
+      { "id": "dnr-6", "enabled": true, "path": "rules/dnr-6.json" },
+      { "id": "dnr-7", "enabled": true, "path": "rules/dnr-7.json" },
+      { "id": "dnr-8", "enabled": true, "path": "rules/dnr-8.json" },
+      { "id": "dnr-9", "enabled": true, "path": "rules/dnr-9.json" },
+      { "id": "dnr-10", "enabled": true, "path": "rules/dnr-10.json" },
+      { "id": "dnr-11", "enabled": true, "path": "rules/dnr-11.json" },
+      { "id": "dnr-12", "enabled": true, "path": "rules/dnr-12.json" }
+    ]
+  }
+}

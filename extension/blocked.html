@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Страница заблокирована — Adblock Rust</title>
+  <style>
+    :root {
+      --bg: #f5f5f7;
+      --surface: #ffffff;
+      --fg: #1d1d1f;
+      --fg-muted: #6e6e73;
+      --border: rgba(0, 0, 0, 0.08);
+      --accent: #34c759;
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1c1c1e;
+        --surface: #2c2c2e;
+        --fg: #f5f5f7;
+        --fg-muted: #98989d;
+        --border: rgba(255, 255, 255, 0.1);
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; }
+    }
+    html, body { margin: 0; height: 100%; }
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font: 15px/1.5 var(--font);
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      box-sizing: border-box;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 28px 24px;
+      max-width: 460px;
+      width: 100%;
+      text-align: center;
+    }
+    .icon {
+      width: 48px;
+      height: 48px;
+      margin: 0 auto 12px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(160deg, #4cd964 0%, #1f8a3a 100%);
+      color: #fff;
+    }
+    h1 { font-size: 18px; margin: 0 0 8px; font-weight: 600; letter-spacing: -0.01em; }
+    p { color: var(--fg-muted); font-size: 13px; margin: 0 0 12px; }
+    .url {
+      font-size: 12px;
+      background: rgba(127, 127, 127, 0.12);
+      border-radius: 8px;
+      padding: 8px 10px;
+      word-break: break-all;
+      margin-bottom: 16px;
+    }
+    .actions { display: flex; gap: 8px; justify-content: center; }
+    button {
+      font: 500 13px/1 var(--font);
+      padding: 9px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      cursor: pointer;
+      transition: background 160ms cubic-bezier(0.2, 0.7, 0.2, 1), transform 160ms cubic-bezier(0.2, 0.7, 0.2, 1);
+    }
+    button:hover { background: rgba(127, 127, 127, 0.12); }
+    button:active { transform: scale(0.985); }
+    button.primary { background: var(--accent); color: #fff; border-color: transparent; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" />
+        <path d="M9 9l6 6M15 9l-6 6" />
+      </svg>
+    </div>
+    <h1>Страница заблокирована</h1>
+    <p>Adblock Rust остановил переход по правилу фильтрации ($document).</p>
+    <div id="url" class="url">…</div>
+    <div class="actions">
+      <button id="back">Назад</button>
+      <button id="proceed" class="primary">Перейти всё равно</button>
+    </div>
+  </div>
+  <script src="blocked.js"></script>
+</body>
+</html>

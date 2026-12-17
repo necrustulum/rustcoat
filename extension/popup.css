@@ -1,0 +1,532 @@
+/* Adblock Rust popup — style from debian-image-master.zip:
+   crates/gui/src/ui/theme.rs + DESIGN.md (iOS 27.2.1 24B156, Liquid Glass).
+   Flat neutral background (dark #1c1c1e / light #ececef), frosted glass cards
+   (card_bg white .055 dark / white .72 light, card_border white .09 / black .08,
+   card_surface #2c2c2e dark / #f2f2f5 light), soft-tier controls (field_bg),
+   hairline borders, no colored glows. Motion tokens from DESIGN.md §3:
+   switch.knob 0.488 s spring (stiffness 438.65 / damping 31.42),
+   switch.trackOn 0.588 s, trackOff 0.999 s, touchDown 0.3 s, touchUp 0.5 s,
+   glassContainer 0.5 s bounce 0.3. iOS 27 switch: capsule knob 35×24 inside
+   63×28 track (padding 2), OFF track #5A595E (dark), ON #2FD159. */
+
+:root {
+  --bg: #ececef;
+  --fg: #1d1d1f;
+  --fg-muted: #86868b;
+  --card: rgba(255, 255, 255, 0.72);
+  --card-solid: #f2f2f5;
+  --control: rgba(118, 118, 128, 0.12);
+  --knob: #ffffff;
+  --border: rgba(0, 0, 0, 0.08);
+  --divider: rgba(0, 0, 0, 0.07);
+  --hover: rgba(0, 0, 0, 0.06);
+  --track-off: #c9c9ce;
+  --track-on: #2fd159;
+  --accent: #ce0056;
+  --success: #248a3d;
+  --danger: #d70015;
+  --pill-ok-bg: rgba(36, 138, 61, 0.12);
+  --pill-ok-fg: #1f7a36;
+  --pill-load-bg: rgba(255, 159, 10, 0.14);
+  --pill-load-fg: #9a5600;
+  --spec: rgba(255, 255, 255, 0.7);
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --ease: cubic-bezier(0.25, 0.8, 0.25, 1);
+  --ease-knob: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-glass: cubic-bezier(0.32, 1.24, 0.62, 1);
+  --dur: 160ms;
+  --dur-knob: 488ms;
+  --dur-track-on: 588ms;
+  --dur-track-off: 999ms;
+  --dur-press: 300ms;
+  --dur-glass: 500ms;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+    system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1c1e;
+    --fg: #f5f5f7;
+    --fg-muted: #98989d;
+    --card: rgba(255, 255, 255, 0.055);
+    --card-solid: #2c2c2e;
+    --control: rgba(255, 255, 255, 0.09);
+    --knob: #ffffff;
+    --border: rgba(255, 255, 255, 0.09);
+    --divider: rgba(255, 255, 255, 0.065);
+    --hover: rgba(255, 255, 255, 0.10);
+    --track-off: #5a595e;
+    --track-on: #2fd159;
+    --success: #30d158;
+    --danger: #ff453a;
+    --pill-ok-bg: rgba(48, 209, 88, 0.16);
+    --pill-ok-fg: #5bd47a;
+    --pill-load-bg: rgba(255, 159, 10, 0.18);
+    --pill-load-fg: #ffb340;
+    --spec: rgba(255, 255, 255, 0.08);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  position: relative;
+  width: 348px;
+  padding: var(--sp-4);
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.4 var(--font);
+  -webkit-font-smoothing: antialiased;
+  animation: glass-entrance var(--dur-glass) var(--ease-glass) both;
+}
+
+@keyframes glass-entrance {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-4);
+}
+
+.app-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-md);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: linear-gradient(160deg, #4cd964 0%, #1f8a3a 100%);
+  border: 1px solid var(--border);
+}
+
+.title-block {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.subtitle {
+  font-size: 12px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.pill .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.pill-ok {
+  background: var(--pill-ok-bg);
+  color: var(--pill-ok-fg);
+}
+
+.pill-loading {
+  background: var(--pill-load-bg);
+  color: var(--pill-load-fg);
+}
+
+.pill-loading .dot {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.section {
+  margin-bottom: var(--sp-4);
+}
+
+.section-label {
+  margin: 0 0 var(--sp-2) 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-muted);
+}
+
+/* Glass card (theme.rs: card_bg + card_border). Flat frosted surface, hairline,
+   no glow, no backdrop-filter: the popup background is flat, so blur costs GPU
+   per frame (especially during the body entrance transform) without visible
+   benefit — Chrome's "Animating a blur" and INP case studies both flag this. */
+.card {
+  position: relative;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 var(--spec);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease);
+}
+
+.row:hover {
+  background: var(--hover);
+}
+
+.row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.row-title {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.row-sub {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.divider {
+  height: 1px;
+  margin-left: var(--sp-4);
+  background: var(--divider);
+}
+
+/* iOS 27 Liquid Glass switch: capsule knob 35×24 in 63×28 track (scaled to
+   52×26, knob 30×22, padding 2, travel 18). OFF track #5A595E (dark) /
+   #C9C9CE (light); ON #2FD159. Knob spring 488 ms, track on 588 / off 999 ms.
+   While pressed the knob is a clear lens: slightly larger + brighter. */
+.switch {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 52px;
+  height: 26px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--track-off);
+  position: relative;
+  cursor: pointer;
+  border: none;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+  transition:
+    background var(--dur-track-off) var(--ease),
+    box-shadow var(--dur-track-off) var(--ease);
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 30px;
+  height: 22px;
+  border-radius: 11px;
+  background: var(--knob);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.22),
+    0 2px 6px rgba(0, 0, 0, 0.10);
+  transition:
+    transform var(--dur-knob) var(--ease-knob),
+    box-shadow var(--dur-press) var(--ease);
+}
+
+.switch:active::after {
+  transform: scale(1.04);
+  background: color-mix(in srgb, var(--knob) 82%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+.switch:checked {
+  background: var(--track-on);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.10);
+  transition:
+    background var(--dur-track-on) var(--ease),
+    box-shadow var(--dur-track-on) var(--ease);
+}
+
+.switch:checked::after {
+  transform: translateX(18px);
+}
+
+.switch:checked:active::after {
+  transform: translateX(18px) scale(1.04);
+}
+
+.switch:focus-visible {
+  outline: 2px solid rgba(206, 0, 86, 0.55);
+  outline-offset: 2px;
+}
+
+.switch:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.row .switch:disabled {
+  opacity: 0.45;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--sp-2);
+}
+
+/* Content card material (theme.rs card_surface: #2C2C2E dark / #F2F2F5 light) */
+.stat {
+  position: relative;
+  background: var(--card-solid);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--sp-3) var(--sp-2);
+  text-align: center;
+  box-shadow: inset 0 1px 0 var(--spec);
+}
+
+.stat-value {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-label {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.card-list {
+  padding: var(--sp-1) 0;
+}
+
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 6px var(--sp-4);
+  font-size: 13px;
+  transition: background var(--dur) var(--ease);
+}
+
+.list-row:hover {
+  background: var(--hover);
+}
+
+.list-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+}
+
+.footer {
+  margin-top: var(--sp-2);
+}
+
+/* Soft-tier control (theme.rs field_bg), flat: no sheen/glow overlay. */
+.btn {
+  position: relative;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: 9px 14px;
+  font: 500 13px/1 var(--font);
+  color: var(--fg);
+  background: var(--control);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 var(--spec);
+  transition:
+    background var(--dur) var(--ease),
+    transform var(--dur-press) var(--ease);
+}
+
+.btn:hover {
+  background: var(--hover);
+}
+
+.btn:active {
+  transform: scale(0.975);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.btn-icon {
+  transition: transform var(--dur-glass) var(--ease-knob);
+}
+
+.btn:hover .btn-icon {
+  transform: rotate(20deg);
+}
+
+.btn.busy .btn-icon {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.error-line {
+  margin-top: var(--sp-2);
+  font-size: 12px;
+  color: var(--danger);
+  word-break: break-word;
+}
+
+.btn-small {
+  flex: none;
+  font: 500 12px/1 var(--font);
+  padding: 6px 10px;
+  color: var(--fg);
+  background: var(--control);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 var(--spec);
+  transition:
+    background var(--dur) var(--ease),
+    transform var(--dur-press) var(--ease);
+}
+
+.btn-small:hover {
+  background: var(--hover);
+}
+
+.btn-small:active {
+  transform: scale(0.975);
+}
+
+.btn-small:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.diag {
+  padding: 0;
+}
+
+.diag-summary {
+  padding: 10px 14px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+.diag-summary::-webkit-details-marker {
+  display: none;
+}
+
+.diag[open] .diag-summary {
+  border-bottom: 1px solid var(--divider);
+}
+
+.log-box {
+  margin: 0;
+  padding: 10px 14px;
+  max-height: 150px;
+  overflow: auto;
+  font: 10.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--fg-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.warn-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 16px 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--control);
+  border: 1px solid var(--border);
+  color: var(--pill-load-fg);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.warn-box[hidden] {
+  display: none;
+}
+
+.warn-text {
+  flex: 1;
+}
