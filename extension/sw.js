@@ -13,7 +13,7 @@ import { refreshLists } from './lists.js';
 import { dynamicRulesFromLists, buildRemovedAllowRules, LIVE_ID_START, LIVE_ID_END, DELTA_ID_START, DELTA_ID_END, USER_ID_START } from './dnr_live.js';
 import { DELTA_STATE_KEY, planDelta, buildDeltaRules, isDeltaRuleId } from './dnr_delta.js';
 import { USER_HIDE_TEMP_KEY, USER_TEMP_TTL_MS, normalizeRules, listRules, addRule, removeRule, hostsWithRules } from './user_rules.js';
-import { UBO_ASSETS_URL, pickDefaultAssets, sourcesWithExtras, canonicalizeListUrl } from './ubo_defaults.js';
+import { UBO_ASSETS_URL, pickDefaultAssets, sourcesWithExtras, withRequiredExtras, canonicalizeListUrl } from './ubo_defaults.js';
 import { parseScriptletRules, selectScriptlets } from './scriptlets.js';
 import { runScriptlets } from './scriptlet_runner.js';
 import { quorumCheck, quorumVerdict, QUORUM_GRACE_MS } from './quorum.js';
@@ -208,9 +208,15 @@ async function resolveListSources() {
   try {
     const stored = (await storageGet(LIST_SOURCES_KEY))[LIST_SOURCES_KEY];
     if (stored && Array.isArray(stored.sources) && stored.sources.length) {
-      // stored sources may predate a canonicalizeListUrl rule (e.g. the pgl
-      // hosts-format URL) — apply it on read too so an old cache heals.
-      listSources = stored.sources.map((s) => Object.assign({}, s, { url: canonicalizeListUrl(s.url) }));
+      // Stored sources may predate a canonicalizeListUrl rule (e.g. the pgl
+      // hosts-format URL) or a newly added STATIC_EXTRAS entry (AdGuard Mobile
+      // Ads for Yandex Images) — re-apply both on read so an old cache heals
+      // and upgrades pick up new required lists without clearing storage.
+      const normalized = stored.sources.map((s) => Object.assign({}, s, { url: canonicalizeListUrl(s.url) }));
+      listSources = withRequiredExtras(normalized);
+      if (listSources.length !== stored.sources.length) {
+        await storageSet({ [LIST_SOURCES_KEY]: { ts: Date.now(), sources: listSources } }).catch(() => {});
+      }
       return listSources;
     }
   } catch (_) {}

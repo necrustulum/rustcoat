@@ -113,16 +113,26 @@ export function pickDefaultAssets(assets, { maxLists = 12 } = {}) {
   return out;
 }
 
-export function sourcesWithExtras(picked) {
+// Merge required extras into a resolved/persisted source list. Stored
+// listSourcesV1 from an older version predates newly added STATIC_EXTRAS
+// (e.g. AdGuard Mobile Ads for Yandex Images), so reading storage must
+// re-apply the current extras instead of freezing the old set forever.
+export function withRequiredExtras(sources) {
   const seen = new Set();
   const out = [];
-  for (const p of Array.isArray(picked) ? picked : []) {
+  for (const p of Array.isArray(sources) ? sources : []) {
     if (!p || !isAllowedListUrl(p.url) || seen.has(p.url)) continue;
     seen.add(p.url);
     out.push({ name: String(p.name || p.url), url: canonicalizeListUrl(p.url) });
   }
   for (const e of STATIC_EXTRAS) {
-    if (!seen.has(e.url)) out.push({ name: e.name, url: e.url });
+    if (seen.has(e.url)) continue;
+    seen.add(e.url);
+    out.push({ name: e.name, url: e.url });
   }
   return out;
+}
+
+export function sourcesWithExtras(picked) {
+  return withRequiredExtras(picked);
 }

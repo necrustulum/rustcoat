@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   pickDefaultAssets,
   sourcesWithExtras,
+  withRequiredExtras,
   isAllowedListUrl,
   canonicalizeListUrl,
   STATIC_EXTRAS,
@@ -68,6 +69,14 @@ ok(src[src.length - 1].url === STATIC_EXTRAS[STATIC_EXTRAS.length - 1].url, 'ext
 ok(STATIC_EXTRAS.some((e) => e.url.includes('/filters/1.txt')) && STATIC_EXTRAS.some((e) => e.url.includes('/filters/2.txt')), 'AdGuard Russian + Base present');
 ok(STATIC_EXTRAS.some((e) => e.url.includes('/filters/19.txt')), 'AdGuard Popups (Yandex anti-adblock rules) present');
 ok(STATIC_EXTRAS.some((e) => e.url.includes('/filters/11.txt')), 'AdGuard Mobile Ads (Yandex Images Direct ad rules) present');
+const oldStored = [
+  { name: 'EasyList', url: 'https://easylist.to/easylist/easylist.txt' },
+  { name: 'AdGuard Russian', url: 'https://filters.adtidy.org/extension/ublock/filters/1.txt' },
+];
+const healed = withRequiredExtras(oldStored);
+ok(healed.length === 2 + STATIC_EXTRAS.length - 1, 'withRequiredExtras heals old 12-list cache: got ' + healed.length);
+ok(healed.some((e) => e.url.includes('/filters/11.txt')), 'healed stored list includes AdGuard Mobile Ads');
+ok(healed.filter((e) => e.url.includes('/filters/1.txt')).length === 1, 'healed list dedupes existing extra');
 const withDup = sourcesWithExtras([{ name: 'x', url: STATIC_EXTRAS[0].url }]);
 ok(withDup.length === STATIC_EXTRAS.length, 'extras deduped against picked');
 
