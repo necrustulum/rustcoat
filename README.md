@@ -14,7 +14,7 @@
   <a href="https://github.com/necrustulum/rustcoat/actions/workflows/security.yml"><img src="https://github.com/necrustulum/rustcoat/actions/workflows/security.yml/badge.svg?branch=main" alt="Security status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat-square" alt="License: GPL-3.0-or-later"></a>
   <a href="extension/manifest.json"><img src="https://img.shields.io/badge/manifest-v3-2ea44f?style=flat-square" alt="Manifest V3"></a>
-  <a href="extension/manifest.json"><img src="https://img.shields.io/badge/version-0.7.23-blue?style=flat-square" alt="Version 0.7.23"></a>
+  <a href="extension/manifest.json"><img src="https://img.shields.io/badge/version-0.7.24-blue?style=flat-square" alt="Version 0.7.24"></a>
   <a href="engine/Cargo.toml"><img src="https://img.shields.io/badge/engine-adblock--rust_0.13.7_MPL--2.0-lightgrey?style=flat-square" alt="Engine: adblock-rust 0.13.7, MPL-2.0"></a>
   <a href="docs/ci-cd.md"><img src="https://img.shields.io/badge/Rust-1.100.1-orange?style=flat-square&logo=rust&logoColor=white" alt="Rust 1.100.1"></a>
 </p>
@@ -140,12 +140,12 @@ Workflow [`security.yml`](.github/workflows/security.yml) запускается
 
 ## Релизы
 
-1. Поднять `version` в [`extension/manifest.json`](extension/manifest.json) (сейчас `0.7.23`) и закоммитить.
+1. Поднять `version` в [`extension/manifest.json`](extension/manifest.json) (сейчас `0.7.24`) и закоммитить.
 2. Поставить тег ровно `v<version>` и запушить:
 
    ```bash
-   git tag v0.7.23
-   git push origin v0.7.23
+   git tag v0.7.24
+   git push origin v0.7.24
    ```
 
 Workflow [`release.yml`](.github/workflows/release.yml) на `push tags: v*` проверяет совпадение тега с manifest, прогоняет QA/security-гейты и `build.sh`, собирает детерминированный `rustcoat-v<version>-chrome.zip`, CycloneDX SBOM и `SHA256SUMS`, подписывает provenance attestation и создаёт GitHub Release. Опционально публикует в Chrome Web Store (API v2) при заданных `CWS_PUBLISHER_ID` / `CWS_EXTENSION_ID` и секретах OAuth.
