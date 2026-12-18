@@ -372,15 +372,6 @@ async function getLists() {
   let { joined, urls } = await getLists();
   const listsMs = Date.now() - t0;
   if (!joined) throw new Error('no filter lists available');
-  // Local supplement list (data only): currently covers Yandex Images markup
-  // that upstream lists have not caught up with yet.
-  try {
-    const r = await fetch(chrome.runtime.getURL('local_filters.txt'));
-    if (r.ok) {
-      const t = await r.text();
-      if (t && t.trim()) joined += '\n' + t;
-    }
-  } catch (_) {}
   // adblock-rust 0.13.x bumps its DAT serialized format on minor releases, so
   // the cached engine is keyed by the adblock crate version too: a mismatch
   // rebuilds from list text instead of deserializing incompatible bytes.

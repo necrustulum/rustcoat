@@ -1,5 +1,0 @@
-! RustCoat local supplement — Yandex Images new 2026-12 markup not yet in
-! upstream AdGuard/EasyList. Only the dedicated sidebar ad container is safe
-! to target; GridJustifier-Card_scrollable is also used for normal image rows
-! and hiding it breaks the grid/viewer.
-yandex.*##.ImagesViewerGrid-SidebarAd
