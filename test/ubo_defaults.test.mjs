@@ -67,6 +67,7 @@ ok(src.length === picked.length + STATIC_EXTRAS.length, 'picked + adguard extras
 ok(src[src.length - 1].url === STATIC_EXTRAS[STATIC_EXTRAS.length - 1].url, 'extras appended at the end');
 ok(STATIC_EXTRAS.some((e) => e.url.includes('/filters/1.txt')) && STATIC_EXTRAS.some((e) => e.url.includes('/filters/2.txt')), 'AdGuard Russian + Base present');
 ok(STATIC_EXTRAS.some((e) => e.url.includes('/filters/19.txt')), 'AdGuard Popups (Yandex anti-adblock rules) present');
+ok(STATIC_EXTRAS.some((e) => e.url.includes('/filters/11.txt')), 'AdGuard Mobile Ads (Yandex Images Direct ad rules) present');
 const withDup = sourcesWithExtras([{ name: 'x', url: STATIC_EXTRAS[0].url }]);
 ok(withDup.length === STATIC_EXTRAS.length, 'extras deduped against picked');
 

@@ -67,6 +67,12 @@ export function canonicalizeListUrl(u) {
 export const STATIC_EXTRAS = [
   { name: 'AdGuard Russian', url: 'https://filters.adtidy.org/extension/ublock/filters/1.txt' },
   { name: 'AdGuard Base', url: 'https://filters.adtidy.org/extension/ublock/filters/2.txt' },
+  // AdGuard Mobile Ads filter carries AdGuard's Yandex.Images Direct-ad
+  // selectors (JustifierRowLayout-Incut, *-Card_behavioralDirect,
+  // justifier__col > .incut, *rim-direct-incut); AdGuard Russian/Base do not
+  // cover those grid ads, so without this list Yandex Images keeps showing
+  // its РЕКЛАМА tiles. Policy-driven list, no per-site selectors in our code.
+  { name: 'AdGuard Mobile Ads', url: 'https://filters.adtidy.org/extension/ublock/filters/11.txt' },
   // AdGuard Popups (Annoyances/Popups section) carries the published
   // "Anti-adblock - Yandex direct" rules (Yandex.Pogoda Money blocks, Maps,
   // Images, Video, search promos, ya.ru feed) as :matches-path procedural
