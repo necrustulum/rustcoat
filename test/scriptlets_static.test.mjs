@@ -53,7 +53,7 @@ try {
 
 // empty rules -> still valid JS
 const empty = generateStaticScript([]);
-ok(empty.includes('RULES = {"generic":[],"byDomain":{}}'), 'empty bundle shape');
+ok(empty.includes('RULES = {"generic":[],"byDomain":{},"wild":[]}'), 'empty bundle shape');
 
 // build-time pinning
 const SHA = 'a'.repeat(40);

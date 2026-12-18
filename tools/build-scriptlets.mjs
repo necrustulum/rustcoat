@@ -73,9 +73,17 @@ export async function resolvePins(urls) {
 export function generateStaticScript(rules, opts = {}) {
   const generic = [];
   const byDomain = {};
+  const wild = [];
+  const wildRe = (d) => '^' + d.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$';
   for (const r of Array.isArray(rules) ? rules : []) {
     if (r.generic) generic.push([r.name, r.args]);
-    else for (const d of r.domains) (byDomain[d] || (byDomain[d] = [])).push([r.name, r.args]);
+    else for (const d of r.domains) {
+      if (d.includes('*')) {
+        let entry = wild.find((w) => w.pat === d);
+        if (!entry) { entry = { pat: d, re: wildRe(d), rules: [] }; wild.push(entry); }
+        entry.rules.push([r.name, r.args]);
+      } else (byDomain[d] || (byDomain[d] = [])).push([r.name, r.args]);
+    }
   }
   const runnerSrc = fs
     .readFileSync(path.join(ROOT, 'extension', 'scriptlet_runner.js'), 'utf8')
@@ -88,7 +96,7 @@ export function generateStaticScript(rules, opts = {}) {
     pinLine +
     '(function () {\n' +
     runnerSrc +
-    '\nconst RULES = ' + JSON.stringify({ generic, byDomain }) + ';\n' +
+    'const RULES = ' + JSON.stringify({ generic, byDomain, wild: wild.map((w) => ({ re: w.re, rules: w.rules })) }) + ';\n' +
     'try {\n' +
     '  var h = String(location.hostname || "").toLowerCase();\n' +
     '  if (!h) return;\n' +
@@ -97,6 +105,9 @@ export function generateStaticScript(rules, opts = {}) {
     '  for (var i = 0; i < p.length - 1; i++) {\n' +
     '    var a = RULES.byDomain[p.slice(i).join(".")];\n' +
     '    if (a) batch = batch.concat(a);\n' +
+    '  }\n' +
+    '  for (var wi = 0; wi < RULES.wild.length; wi++) {\n' +
+    '    try { if (new RegExp(RULES.wild[wi].re).test(h)) batch = batch.concat(RULES.wild[wi].rules); } catch (_) {}\n' +
     '  }\n' +
     '  if (batch.length) runScriptlets(batch);\n' +
     '} catch (_) {}\n' +

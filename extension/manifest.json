@@ -3,7 +3,8 @@
   "default_locale": "en",
   "name": "__MSG_extName__",
   "author": "necrustulum",
-  "version": "0.7.29",
+  "version": "0.7.30",
+  "incognito": "spanning",
   "description": "__MSG_extDesc__",
   "icons": {
     "16": "icons/icon16.png",
