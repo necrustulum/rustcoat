@@ -126,6 +126,18 @@ let ruleCount = 0;
 let regexCount = 0;
 let redirectCount = 0;
 let cspCount = 0;
+let nonDocumentScopeViolations = 0;
+let yandexClckMainFrameExcluded = 0;
+
+// Hosts/domain-only filter (`||host^`): uBO implies $document; all other
+// blocking filters without resource types must exclude main_frame (uBO/ABP
+// semantics), otherwise top-level navigation through tracker/click URLs breaks
+// pages on every site.
+function isDomainOnlyUrlFilter(uf) {
+  if (typeof uf !== 'string' || !uf.startsWith('||')) return false;
+  const host = uf.endsWith('^') ? uf.slice(2, -1) : uf.slice(2);
+  return host.length > 0 && !/[/?*]/.test(host) && /^[A-Za-z0-9._-]+$/.test(host);
+}
 
 for (const entry of rr) {
   const file = path.join(ext, entry.path);
@@ -147,6 +159,16 @@ for (const entry of rr) {
   if (rules.length > 30000) fail(entry.path + ' has >30000 rules: ' + rules.length);
   const ids = new Set();
   for (const r of rules) {
+    const c0 = r.condition || {};
+    const type = r.action && r.action.type;
+    const ex0 = Array.isArray(c0.excludedResourceTypes) ? c0.excludedResourceTypes : [];
+    if ((type === 'block' || type === 'redirect') && !Array.isArray(c0.resourceTypes) &&
+        !ex0.includes('main_frame') && !isDomainOnlyUrlFilter(c0.urlFilter)) {
+      nonDocumentScopeViolations++;
+    }
+    if (type === 'block' && c0.urlFilter === '||yandex.*/clck/' && ex0.includes('main_frame')) {
+      yandexClckMainFrameExcluded++;
+    }
     if (typeof r.id !== 'number' || r.id < 1) {
       fail(entry.path + ': bad rule id ' + JSON.stringify(r.id));
       break;
@@ -244,6 +266,17 @@ for (const entry of rr) {
 if (rr.length > 50) fail('more than 50 enabled static rulesets: ' + rr.length);
 if (ruleCount > 330000) fail('total rules exceed 330000: ' + ruleCount);
 if (regexCount > 1000) fail('regex rules exceed DNR limit 1000: ' + regexCount);
+
+// uBO/ABP semantics: generic path/regex block rules must not match main_frame
+// unless $document/$all was requested; only domain-only filters imply document.
+// This fixes navigation breakage on ALL sites (e.g. Yandex Images clck/jsredir)
+// without per-site exceptions.
+if (nonDocumentScopeViolations > 0) {
+  fail(nonDocumentScopeViolations + ' generic block/redirect rules without main_frame exclusion');
+}
+if (!yandexClckMainFrameExcluded) {
+  fail('expected ||yandex.*/clck/ block rule to exclude main_frame (generic path rule)');
+}
 
 // rule_resources.json written by dnr-builder must list exactly manifest ids.
 const fragment = JSON.parse(fs.readFileSync(path.join(ext, 'rules/rule_resources.json'), 'utf8'));

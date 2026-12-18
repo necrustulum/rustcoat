@@ -686,7 +686,17 @@ fn parse_line(line: &str) -> ParseOutcome {
             }
             "important" if !negated => parsed.important = true,
             "match-case" if !negated => parsed.match_case = true,
-            "all" => {}
+            "all" if !negated => {
+                // `$all` explicitly targets every request type, including the
+                // main document (otherwise the default main_frame exclusion
+                // below would not apply anyway because resource_types is set).
+                for (t, dnr) in TYPES {
+                    let _ = t;
+                    if !positive_types.iter().any(|x| x == *dnr) {
+                        positive_types.push((*dnr).to_string());
+                    }
+                }
+            }
             other if UNSUPPORTED.contains(&other) => {
                 return ParseOutcome::Skip(SkipKind::Unsupported);
             }
@@ -725,8 +735,43 @@ fn parse_line(line: &str) -> ParseOutcome {
     ParseOutcome::Rule(Box::new(parsed))
 }
 
+/// uBO/ABP rule semantics: a blocking filter without type options does NOT
+/// match the top-level document (main_frame) unless it is a hosts/domain-only
+/// filter (`||host^`, where `$document` is implied) or explicitly names
+/// `$document`/`$all`. Converting a generic path filter like `||site/x/` to a
+/// DNR block with no resourceTypes would block top-level navigations through
+/// it and break pages on EVERY site (e.g. Yandex Images image clicks go via
+/// `yandex.ru/clck/...`). To_rule therefore adds `main_frame` to
+/// excludedResourceTypes for generic non-exception non-CSP rules.
+fn is_domain_only_filter(p: &ParsedOptions) -> bool {
+    if p.resource_types.is_some() || p.regex_filter.is_some() {
+        return false;
+    }
+    let Some(p) = p.url_filter.as_deref() else {
+        return false;
+    };
+    let Some(rest) = p.strip_prefix("||") else {
+        return false;
+    };
+    let host = rest.strip_suffix('^').unwrap_or(rest);
+    if host.is_empty() || host.contains('/') || host.contains('?') || host.contains('*') {
+        return false;
+    }
+    host.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_')
+}
+
 /// Priority ladder: block 1 < redirect 2 < allow 3 < important block 4.
-fn to_rule(p: ParsedOptions) -> Rule {
+fn to_rule(mut p: ParsedOptions) -> Rule {
+    if !p.exception && p.csp.is_none() && p.resource_types.is_none() && !is_domain_only_filter(&p) {
+        let mut ex = p.excluded_resource_types.take().unwrap_or_default();
+        if !ex.iter().any(|t| t == "main_frame") {
+            ex.push("main_frame".to_string());
+        }
+        ex.sort();
+        ex.dedup();
+        p.excluded_resource_types = Some(ex);
+    }
     let (action, priority) = if p.exception {
         (
             Action {
@@ -1104,6 +1149,78 @@ mod tests {
             r.condition.excluded_resource_types,
             Some(vec!["image".to_string()])
         );
+    }
+
+    #[test]
+    fn generic_path_rule_excludes_main_frame_like_ubo() {
+        // Generic path filter: uBO does not match top-level document.
+        for line in [
+            "||yandex.*/clck/",
+            "||yandex.ru/clck/",
+            "||example.com/ads/banner.js",
+            "/path/ads",
+        ] {
+            let r = rule(line);
+            assert!(r.condition.resource_types.is_none(), "{line}");
+            let ex = r.condition.excluded_resource_types.unwrap_or_default();
+            assert!(ex.contains(&"main_frame".to_string()), "{line} -> {ex:?}");
+        }
+        // `$~ping` plus default main_frame exclusion.
+        let r = rule("||yandex.*/clck/$~ping");
+        let ex = r.condition.excluded_resource_types.unwrap_or_default();
+        assert!(ex.contains(&"main_frame".to_string()));
+        assert!(ex.contains(&"ping".to_string()));
+        // `$important` does not change the default non-document scope.
+        let r = rule("||example.com/ads/*$important");
+        let ex = r.condition.excluded_resource_types.unwrap_or_default();
+        assert!(ex.contains(&"main_frame".to_string()));
+        // Redirect rules without types also stay off main_frame.
+        let r = rule("||example.com/ad.js$redirect=noopjs");
+        let ex = r.condition.excluded_resource_types.unwrap_or_default();
+        assert!(ex.contains(&"main_frame".to_string()));
+    }
+
+    #[test]
+    fn domain_only_and_document_rules_keep_main_frame() {
+        // Hosts/domain-only filter: uBO implies $document.
+        for line in [
+            "||ads.example.com^",
+            "ads.example.com",
+            "0.0.0.0 ads.example.org",
+        ] {
+            let r = rule(line);
+            assert!(
+                r.condition.excluded_resource_types.is_none(),
+                "{line}: {:?}",
+                r.condition.excluded_resource_types
+            );
+        }
+        // `$all` explicitly includes main_frame: finalize_rule splits that into
+        // a main_frame blocking-page redirect plus a block for the rest.
+        let rs = rules("||example.com/ads/*$all");
+        assert!(rs.iter().any(|r| r.action.kind == "redirect"
+            && r.condition.resource_types.as_deref() == Some(&["main_frame".to_string()][..])));
+        assert!(rs.iter().any(|r| {
+            r.action.kind == "block"
+                && r.condition
+                    .resource_types
+                    .as_ref()
+                    .is_some_and(|rt| !rt.contains(&"main_frame".to_string()) && !rt.is_empty())
+        }));
+        assert!(rs.iter().all(|r| {
+            !r.condition
+                .excluded_resource_types
+                .as_ref()
+                .is_some_and(|ex| ex.contains(&"main_frame".to_string()))
+        }));
+        // Allow exceptions keep matching main_frame (needed for unbreak rules).
+        let r = rule("@@||example.com/redirect/");
+        assert!(r.condition.excluded_resource_types.is_none());
+        // Path + negated type gets main_frame exclusion merged.
+        let r = rule("||example.com/track/$~image");
+        let ex = r.condition.excluded_resource_types.unwrap_or_default();
+        assert!(ex.contains(&"main_frame".to_string()));
+        assert!(ex.contains(&"image".to_string()));
     }
 
     #[test]
