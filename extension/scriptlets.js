@@ -101,7 +101,11 @@ export function parseScriptletRule(line) {
       const dd = d.trim();
       if (!dd) continue;
       if (dd[0] === '~' || dd.includes('|')) return null; // unsupported syntax -> skip
-      if (!/^[a-z0-9](?:[a-z0-9*.-]*[a-z0-9])?$/.test(dd)) return null;
+      if (dd.includes('*')) {
+        // Only a trailing TLD wildcard (`yandex.*`) is supported; leading or
+        // mid-label wildcards stay unsupported.
+        if (!/^[a-z0-9.-]+\.\*$/.test(dd)) return null;
+      } else if (!DOMAIN_RE.test(dd)) return null;
       domains.push(dd);
     }
     if (!domains.length) return null;
