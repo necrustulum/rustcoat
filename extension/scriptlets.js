@@ -59,12 +59,18 @@ function cleanArg(a) {
 // Returns { domains: string[], generic: boolean, name: string, args: string[] } or null.
 export function parseScriptletRule(line) {
   if (typeof line !== 'string') return null;
-  const t = line.trim();
-  const idx = t.indexOf('##+js(');
+  let t = line.trim();
+  // AdGuard path scoping prefix `[$path=/images]`: our scriptlets parser has no
+  // path filter yet; strip the prefix and keep the domain-scoped rule (it is
+  // applied to that whole host, which is safe for json-prune on Yandex).
+  t = t.replace(/^\[\$path=[^\]]+\]/, '').trim();
+  const uboIdx = t.indexOf('##+js(');
+  const adgIdx = t.indexOf('#%#//scriptlet(');
+  const idx = uboIdx >= 0 ? uboIdx : adgIdx;
   if (idx < 0 || !t.endsWith(')')) return null;
   if (t.slice(0, idx).includes('#@#')) return null;
   const domPart = t.slice(0, idx).trim().toLowerCase();
-  const inner = t.slice(idx + 6, -1);
+  const inner = uboIdx >= 0 ? t.slice(idx + 6, -1) : t.slice(idx + '#%#//scriptlet('.length, -1);
   const parts = inner.split(',');
   let rawName = (parts[0] || '').trim().toLowerCase();
   if (rawName.length >= 2 && ((rawName[0] === '"' && rawName[rawName.length - 1] === '"') || (rawName[0] === "'" && rawName[rawName.length - 1] === "'"))) {
@@ -94,8 +100,8 @@ export function parseScriptletRule(line) {
     for (const d of domPart.split(',')) {
       const dd = d.trim();
       if (!dd) continue;
-      if (dd[0] === '~' || dd.includes('*') || dd.includes('|')) return null; // unsupported syntax -> skip
-      if (!DOMAIN_RE.test(dd)) return null;
+      if (dd[0] === '~' || dd.includes('|')) return null; // unsupported syntax -> skip
+      if (!/^[a-z0-9](?:[a-z0-9*.-]*[a-z0-9])?$/.test(dd)) return null;
       domains.push(dd);
     }
     if (!domains.length) return null;
@@ -108,7 +114,7 @@ export function parseScriptletRules(text, cap = MAX_RULES) {
   const seen = new Set();
   if (typeof text !== 'string') return out;
   for (const line of text.split(/\r?\n/)) {
-    if (!line.includes('##+js(')) continue;
+    if (!line.includes('##+js(') && !line.includes('#%#//scriptlet(')) continue;
     const r = parseScriptletRule(line);
     if (!r) continue;
     const key = r.name + '|' + r.args.join(',') + '|' + (r.generic ? '*' : r.domains.join(','));
@@ -128,7 +134,10 @@ export function selectScriptlets(rules, host) {
     let match = r.generic;
     if (!match) {
       for (const d of r.domains) {
-        if (h === d || h.endsWith('.' + d)) {
+        const pat = d.includes('*')
+          ? new RegExp('^' + d.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$')
+          : null;
+        if (h === d || h.endsWith('.' + d) || (pat && pat.test(h))) {
           match = true;
           break;
         }

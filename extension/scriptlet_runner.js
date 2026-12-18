@@ -97,7 +97,9 @@ export function runScriptlets(batch) {
       }));
     },
     'json-prune'() {
-      const needleList = Array.prototype.slice.call(arguments).map(String);
+      // uBO `json-prune prop1 prop2` and AdGuard `json-prune('seatbid rtb direct')`:
+      // one argument may carry several whitespace-separated property names.
+      const needleList = Array.prototype.slice.call(arguments).flatMap((a) => String(a).split(/\s+/).filter(Boolean));
       const origParse = JSON.parse;
       JSON.parse = function () {
         const obj = origParse.apply(JSON, arguments);

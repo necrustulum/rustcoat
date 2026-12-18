@@ -73,6 +73,12 @@ export const STATIC_EXTRAS = [
   // cover those grid ads, so without this list Yandex Images keeps showing
   // its РЕКЛАМА tiles. Policy-driven list, no per-site selectors in our code.
   { name: 'AdGuard Mobile Ads', url: 'https://filters.adtidy.org/extension/ublock/filters/11.txt' },
+  // AdGuard anti-adblock rules (AnnoyancesFilter/Popups/sections/antiadblock.txt):
+  // carries Yandex Direct json-prune scriptlets, e.g. on /images:
+  //   [$path=/images]ya.ru,yandex.*#%#//scriptlet('json-prune', 'seatbid rtb direct')
+  // Without this list the Direct ad cards are never removed from Yandex Images
+  // responses (hashed CSS-module cards, no stable selector).
+  { name: 'AdGuard Anti-Adblock', url: 'https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/AnnoyancesFilter/Popups/sections/antiadblock.txt' },
   // AdGuard Popups (Annoyances/Popups section) carries the published
   // "Anti-adblock - Yandex direct" rules (Yandex.Pogoda Money blocks, Maps,
   // Images, Video, search promos, ya.ru feed) as :matches-path procedural

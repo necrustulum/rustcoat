@@ -20,6 +20,9 @@ export const DEFAULT_LIST_URLS = [
   'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt',
   'https://filters.adtidy.org/extension/ublock/filters/1.txt',
   'https://filters.adtidy.org/extension/ublock/filters/2.txt',
+  'https://filters.adtidy.org/extension/ublock/filters/11.txt',
+  'https://filters.adtidy.org/extension/ublock/filters/19.txt',
+  'https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/AnnoyancesFilter/Popups/sections/antiadblock.txt',
 ];
 
 export function pinRawUrl(url, pins = {}) {
