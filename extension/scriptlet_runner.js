@@ -100,24 +100,37 @@ export function runScriptlets(batch) {
       // uBO `json-prune prop1 prop2` and AdGuard `json-prune('seatbid rtb direct')`:
       // one argument may carry several whitespace-separated property names.
       const needleList = Array.prototype.slice.call(arguments).flatMap((a) => String(a).split(/\s+/).filter(Boolean));
+      const prune = (o, depth) => {
+        if (!o || typeof o !== 'object' || depth > 8) return o;
+        for (const needle of needleList) {
+          const path = needle.split('.');
+          let holder = o;
+          for (let i = 0; i < path.length - 1 && holder; i++) holder = holder[path[i]];
+          if (holder && typeof holder === 'object') delete holder[path[path.length - 1]];
+        }
+        for (const k of Object.keys(o)) prune(o[k], depth + 1);
+        return o;
+      };
       const origParse = JSON.parse;
       JSON.parse = function () {
         const obj = origParse.apply(JSON, arguments);
-        try {
-          const prune = (o, depth) => {
-            if (!o || typeof o !== 'object' || depth > 8) return o;
-            for (const needle of needleList) {
-              const path = needle.split('.');
-              let holder = o;
-              for (let i = 0; i < path.length - 1 && holder; i++) holder = holder[path[i]];
-              if (holder && typeof holder === 'object') delete holder[path[path.length - 1]];
-            }
-            for (const k of Object.keys(o)) prune(o[k], depth + 1);
-          };
-          prune(obj, 0);
-        } catch (_) {}
+        try { prune(obj, 0); } catch (_) {}
         return obj;
       };
+      // Yandex (and many SPAs) consume ad payloads via fetch(...).json(); that
+      // path uses the spec's JSON.parse operation, not the overridable global,
+      // so hook Response.prototype.json too (uBO/AdGuard json-prune does).
+      try {
+        const origJson = Response.prototype.json;
+        if (typeof origJson === 'function') {
+          Response.prototype.json = function () {
+            return origJson.apply(this, arguments).then((obj) => {
+              try { prune(obj, 0); } catch (_) {}
+              return obj;
+            });
+          };
+        }
+      } catch (_) {}
     },
     'set-local-storage-item'(key, value) {
       try {
