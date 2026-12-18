@@ -8,9 +8,9 @@
 //   webRequest so the blocked.html page knows which URL was blocked.
 
 import init, { Engine, engine_version, adblock_version } from './pkg/oxid.js';
-import { cssFromSelectors, isSafeSelector } from './sanitize.js';
+import { isSafeSelector } from './sanitize.js';
 import { refreshLists } from './lists.js';
-import { dynamicRulesFromLists, buildRemovedAllowRules, LIVE_ID_START, LIVE_ID_END, DELTA_ID_START, DELTA_ID_END } from './dnr_live.js';
+import { dynamicRulesFromLists, buildRemovedAllowRules, LIVE_ID_START, LIVE_ID_END, DELTA_ID_START, DELTA_ID_END, USER_ID_START } from './dnr_live.js';
 import { DELTA_STATE_KEY, planDelta, buildDeltaRules, isDeltaRuleId } from './dnr_delta.js';
 import { USER_HIDE_TEMP_KEY, USER_TEMP_TTL_MS, normalizeRules, listRules, addRule, removeRule, hostsWithRules } from './user_rules.js';
 import { UBO_ASSETS_URL, pickDefaultAssets, sourcesWithExtras, canonicalizeListUrl } from './ubo_defaults.js';
@@ -453,6 +453,12 @@ async function ensureEngine() {
 // --- live dynamic DNR rules (auto-updating network layer) -------------------
 
 async function refreshDynamicRules(force = false) {
+  // Network toggle off: dynamic rules are managed via updateDynamicRules, NOT
+  // updateEnabledRulesets (Chrome docs: static rulesets only), so they must be
+  // gated/cleared explicitly. Alarms/onStartup/onInstalled also call this fn.
+  if ((await storageGet('networkEnabled')).networkEnabled === false) {
+    return { ok: false, error: 'network disabled' };
+  }
   const tLive = Date.now();
   const prevMeta = (await storageGet(DNR_LIVE_KEY))[DNR_LIVE_KEY] || { ts: 0, count: 0 };
   let metaDomains = null;
@@ -533,6 +539,11 @@ async function refreshDynamicRules(force = false) {
     return { ok: false, error: pending ? 'quorum mismatch, retry scheduled' : 'suspicious update withheld', withheld: true };
   }
   try {
+    // Re-check right before mutating DNR: user may have toggled network off
+    // while the three lists were being fetched.
+    if ((await storageGet('networkEnabled')).networkEnabled === false) {
+      return { ok: false, error: 'network disabled' };
+    }
     const newDomains = built.rules.map((r) => r.condition.urlFilter.slice(2, -1));
     const newSet = new Set(newDomains);
     const prevDomains = Array.isArray(prevMeta.domains) ? prevMeta.domains : [];
@@ -606,6 +617,7 @@ async function updateDeltaRules() {
   if (deltaRunning) return;
   deltaRunning = true;
   try {
+    if ((await storageGet('networkEnabled')).networkEnabled === false) return;
     const cache = await listCacheGet();
     const texts = Object.values(cache.lists || {}).filter((t) => typeof t === 'string' && t);
     if (!texts.length) return;
@@ -621,6 +633,7 @@ async function updateDeltaRules() {
       return;
     }
     const rules = buildDeltaRules(plan.addedHosts);
+    if ((await storageGet('networkEnabled')).networkEnabled === false) return;
     const existing = await chrome.declarativeNetRequest.getDynamicRules();
     const removeRuleIds = existing.map((r) => r.id).filter(isDeltaRuleId);
     await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds });
@@ -750,21 +763,23 @@ async function isSiteAllowed(host) {
   return gating.allowlist.some((h) => host === h || host.endsWith('.' + h));
 }
 
-// In-memory gating cache (cosmeticEnabled + allowlist) so the document_start
-// scriptlet path does not wait on chrome.storage round-trips. Kept in sync by
-// storage.onChanged and reloaded on startup.
-const gating = { cosmeticEnabled: true, allowlist: [] };
+// In-memory gating cache (cosmeticEnabled + networkEnabled + allowlist) so
+// the document_start paths do not wait on chrome.storage round-trips. Kept in
+// sync by storage.onChanged and reloaded on startup.
+const gating = { cosmeticEnabled: true, networkEnabled: true, allowlist: [] };
 async function loadGating() {
   try {
-    const s = await storageGet(['cosmeticEnabled', ALLOWLIST_KEY]);
+    const s = await storageGet(['cosmeticEnabled', 'networkEnabled', ALLOWLIST_KEY]);
     gating.cosmeticEnabled = s.cosmeticEnabled !== false;
+    gating.networkEnabled = s.networkEnabled !== false;
     gating.allowlist = Array.isArray(s[ALLOWLIST_KEY]) ? s[ALLOWLIST_KEY] : [];
   } catch (_) {}
 }
-void loadGating().then(() => syncScriptletRegistration()).catch(() => {});
+void loadGating().then(() => syncScriptletRegistration()).then(() => reconcileNetworkEnabled()).catch(() => {});
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
   if (changes.cosmeticEnabled) gating.cosmeticEnabled = changes.cosmeticEnabled.newValue !== false;
+  if (changes.networkEnabled) gating.networkEnabled = changes.networkEnabled.newValue !== false;
   if (changes[ALLOWLIST_KEY]) {
     const v = changes[ALLOWLIST_KEY].newValue;
     gating.allowlist = Array.isArray(v) ? v : [];
@@ -869,25 +884,16 @@ async function applyCosmeticToTab(tabId, url) {
         });
       } catch (_) {}
     }
-    const selectors = [];
+    // Hide CSS is owned by the content script (<style data-abrs-engine> /
+    // data-abrs-cache / data-abrs-userhide): scripting.insertCSS would leave
+    // stylesheets in the page that cannot be removed when the user flips the
+    // cosmetic toggle off without a reload. Here only procedural actions and
+    // scriptlets are dispatched.
     let procedural = [];
     try {
       const res = await cosmeticResources(url);
-      selectors.push(...Array.from(res.hide_selectors || []));
       if (Array.isArray(res.procedural_actions)) procedural = res.procedural_actions;
     } catch (_) {}
-    // Built-in selectors for hosts whose markup outran the published lists
-    // (extension/builtin_rules.js).
-    selectors.push(...builtinSelectorsFor(host));
-    // User hide rules (picker) are NOT injected here: the content script owns
-    // <style data-abrs-userhide> built from chrome.storage.local (perm + temp
-    // with until > now), so deleting a rule un-hides the element instantly.
-    if (selectors.length) {
-      await chrome.scripting.insertCSS({
-        target: { tabId },
-        css: cssFromSelectors(selectors),
-      });
-    }
     if (procedural.length) {
       pendingProcedural.set(tabId, procedural);
       try {
@@ -925,7 +931,13 @@ chrome.webRequest.onBeforeRequest.addListener(
   { urls: ['<all_urls>'], types: ['main_frame'] }
 );
 
-// --- network toggle (enable/disable all static DNR rulesets) -----------------
+// --- network toggle ----------------------------------------------------------
+// Chrome has three separate ruleset kinds (dynamic / session / static): 
+// updateEnabledRulesets() only turns static rulesets on/off, while the live
+// layer (~4.5k Badware/Privacy/NoCoin rules) and delta layer live in dynamic
+// rules managed by updateDynamicRules(). Turning network off must therefore
+// also remove dynamic rules (ids < USER_ID_START; future user rules are kept)
+// and the refresh/delta/alarm writers must skip while networkEnabled === false.
 
 function rulesetIds() {
   const m = chrome.runtime.getManifest();
@@ -933,12 +945,52 @@ function rulesetIds() {
   return rr.map((r) => r.id);
 }
 
+async function clearDynamicNetworkRules() {
+  const existing = await chrome.declarativeNetRequest.getDynamicRules();
+  const removeRuleIds = existing.map((r) => r.id).filter((id) => id < USER_ID_START);
+  if (removeRuleIds.length) {
+    await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds });
+  }
+  return removeRuleIds.length;
+}
+
+// Static ruleset enablement is NOT persisted across extension updates (Chrome
+// docs), while networkEnabled lives in storage.local: re-apply «off» on
+// startup/update so the switch cannot silently flip back on.
+async function reconcileNetworkEnabled() {
+  try {
+    const s = await storageGet('networkEnabled');
+    if (s.networkEnabled !== false) return;
+    const ids = rulesetIds();
+    const enabled = await chrome.declarativeNetRequest.getEnabledRulesets();
+    if (enabled.length) {
+      await chrome.declarativeNetRequest.updateEnabledRulesets({ disableRulesetIds: ids });
+    }
+    await clearDynamicNetworkRules();
+  } catch (_) {}
+}
+
 async function setNetworkEnabled(on) {
+  gating.networkEnabled = !!on;
   const ids = rulesetIds();
   await chrome.declarativeNetRequest.updateEnabledRulesets(
     on ? { enableRulesetIds: ids } : { disableRulesetIds: ids }
   );
   await storageSet({ networkEnabled: !!on });
+  if (!on) {
+    let removed = await clearDynamicNetworkRules();
+    // A concurrent refresh could have added a chunk between the two steps.
+    const left = (await chrome.declarativeNetRequest.getDynamicRules()).filter((r) => r.id < USER_ID_START);
+    if (left.length) removed += await clearDynamicNetworkRules();
+    await diag('network: disabled (static rulesets off, ' + removed + ' dynamic rules removed)');
+  } else {
+    // Static rulesets are already back on (313k rules); restore the dynamic
+    // live/delta layers in the background so the popup switch is not blocked
+    // on three list downloads.
+    void refreshDynamicRules().catch(() => {});
+    void updateDeltaRules().catch(() => {});
+    await diag('network: enabled');
+  }
 }
 
 async function getState() {
@@ -989,7 +1041,8 @@ chrome.runtime.onInstalled.addListener(() => {
     if (Object.keys(init).length) await storageSet(init);
     await syncAllowSessionRules();
     ensureDnrAlarm();
-    void refreshDynamicRules().catch(() => {});
+    await reconcileNetworkEnabled();
+    if (gating.networkEnabled) void refreshDynamicRules().catch(() => {});
     void syncScriptletRegistration();
     try {
       await chrome.declarativeNetRequest.setExtensionActionOptions({
@@ -1002,7 +1055,7 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.runtime.onStartup.addListener(() => {
   void syncAllowSessionRules().catch(() => {});
   ensureDnrAlarm();
-  void refreshDynamicRules().catch(() => {});
+  void reconcileNetworkEnabled().then(() => refreshDynamicRules()).catch(() => {});
   void syncScriptletRegistration();
 });
 
@@ -1028,20 +1081,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     void (async () => {
       try {
         if (!sender.tab || !(await cosmeticEnabled())) {
-          sendResponse({ ok: false });
+          // ok:true + disabled stops the content script's document_start retry
+          // loop; selectors:[] makes it clear any previously applied CSS.
+          sendResponse({ ok: true, count: 0, procedural: [], selectors: [], disabled: true });
           return;
         }
         const frameUrl = msg.url || '';
         const host = hostOf(frameUrl);
         if (await isSiteAllowed(host)) {
-          sendResponse({ ok: true, count: 0, procedural: [] });
+          sendResponse({ ok: true, count: 0, procedural: [], selectors: [] });
           return;
         }
         const res = await cosmeticResources(frameUrl);
         // Site-specific hide selectors + procedural actions for THIS frame's
-        // URL, injected from the content script's own document_start ask:
-        // insertCSS is scoped to sender.frameId (the NEW document), so it
-        // cannot race the tabs.onUpdated('loading') document swap on refresh.
+        // URL. The CSS is injected by the content script itself (returned as
+        // `selectors`) so it can be removed instantly when cosmeticEnabled is
+        // turned off — no scripting.insertCSS stylesheet left behind.
         const selectors = Array.from(res.hide_selectors || []);
         selectors.push(...builtinSelectorsFor(host));
         const procedural = Array.isArray(res.procedural_actions) ? res.procedural_actions : [];
@@ -1057,13 +1112,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             if (Array.isArray(generic)) selectors.push(...generic);
           } catch (_) {}
         }
+        const safeSelectors = selectors.filter((s) => typeof s === 'string' && s && isSafeSelector(s));
         // User hide rules are applied by the content script's own
         // <style data-abrs-userhide> (storage-driven), not merged here — so the
         // fast-path cache entry below holds engine selectors only.
-        if (selectors.length) {
-          const target = { tabId: sender.tab.id };
-          if (typeof sender.frameId === 'number') target.frameIds = [sender.frameId];
-          await chrome.scripting.insertCSS({ target, css: cssFromSelectors(selectors) });
+        if (safeSelectors.length) {
           // Fast-path cache for the content script (document_start apply
           // before first paint without waiting for this SW to wake again).
           // One storage key per host: see cosmetic_cache.js.
@@ -1072,7 +1125,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               const k = cosmeticCacheKey(host);
               const now = Date.now();
               const prevEntry = (await storageGet(k))[k] || null;
-              const entry = buildCosmeticEntry(prevEntry, { selectors, procedural }, now);
+              const entry = buildCosmeticEntry(prevEntry, { selectors: safeSelectors, procedural }, now);
               if (entry) {
                 await storageSet({ [k]: entry });
                 const idx = (await storageGet(COSMETIC_CACHE_INDEX_KEY))[COSMETIC_CACHE_INDEX_KEY] || {};
@@ -1085,7 +1138,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             } catch (_) {}
           }
         }
-        sendResponse({ ok: true, count: selectors.length, procedural });
+        sendResponse({ ok: true, count: safeSelectors.length, procedural, selectors: safeSelectors });
       } catch (e) {
         sendResponse({ ok: false, error: String(e && e.message) });
       }

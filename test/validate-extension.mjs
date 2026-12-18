@@ -270,6 +270,29 @@ for (const s of bad) {
 const pickerSrc = fs.readFileSync(path.join(ext, 'picker.js'), 'utf8');
 if (/CSS\.escape/.test(pickerSrc)) fail('picker.js uses CSS.escape (backslash selectors rejected by sanitizer)');
 
+// Toggle contracts: updateEnabledRulesets() only controls STATIC rulesets
+// (Chrome docs), so network-off must also clear dynamic rules and all dynamic
+// writers must be gated; cosmetic CSS must be content-owned so turning the
+// switch off removes it without a reload (no scripting.insertCSS stylesheets).
+const swSrc = fs.readFileSync(path.join(ext, 'sw.js'), 'utf8');
+const contentSrc = fs.readFileSync(path.join(ext, 'content.js'), 'utf8');
+if (/chrome\.scripting\.insertCSS/.test(swSrc)) fail('sw.js must not inject cosmetic CSS via scripting.insertCSS');
+if (!/function clearDynamicNetworkRules/.test(swSrc) || !/id < USER_ID_START/.test(swSrc)) {
+  fail('network toggle must clear dynamic rules (ids < USER_ID_START)');
+}
+if (!/function reconcileNetworkEnabled/.test(swSrc)) fail('static ruleset state must be reconciled from networkEnabled');
+const refreshIdx = swSrc.indexOf('async function refreshDynamicRules');
+const refreshHead = swSrc.slice(refreshIdx, refreshIdx + 700);
+if (!/networkEnabled/.test(refreshHead)) fail('refreshDynamicRules must be gated by networkEnabled');
+if (!/networkEnabled/.test(contentSrc) && !/cosmeticEnabled === false/.test(contentSrc)) {
+  fail('content.js must gate cosmetic CSS on cosmeticEnabled');
+}
+if (!/data-abrs-engine/.test(contentSrc) || !/function onCosmeticEnabled/.test(contentSrc)) {
+  fail('content.js must own engine CSS + react to cosmeticEnabled toggle');
+}
+if (!/changes\.cosmeticEnabled/.test(contentSrc)) fail('content.js must listen to cosmeticEnabled changes');
+if (!/selectors: safeSelectors/.test(swSrc)) fail('genericHide must return selectors to content script');
+
 const css = sanitize.cssFromSelectors(['.ad', '.x} body { background: url(//evil)', '.ok']);
 if (css !== '.ad { display: none !important; }\n.ok { display: none !important; }') {
   fail('cssFromSelectors did not filter unsafe selectors: ' + JSON.stringify(css));

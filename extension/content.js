@@ -56,8 +56,14 @@
           if (resp && resp.ok) {
             appliedOnce = true;
             stopRetries();
-            if (Array.isArray(resp.procedural) && resp.procedural.length) {
-              setProcedural(resp.procedural);
+            // The content script owns cosmetic CSS now (SW returns selectors
+            // instead of scripting.insertCSS) so the toggle can remove it.
+            if (Array.isArray(resp.selectors)) setStyleNode('data-abrs-engine', resp.selectors);
+            if (resp.disabled) {
+              setStyleNode('data-abrs-engine', []);
+              setProcedural([]);
+            } else {
+              setProcedural(Array.isArray(resp.procedural) ? resp.procedural : []);
             }
           } else {
             scheduleRetry();
@@ -110,6 +116,69 @@
   let procTimer = 0;
   let procObserver = null;
   let retryLeft = MAX_RETRIES;
+  // Undo log for procedural actions: when cosmetic filtering is switched off
+  // (or rules become empty) we restore the DOM mutations we made.
+  const procUndo = new Map();
+
+  function rememberUndo(el, key, fn) {
+    let m = procUndo.get(el);
+    if (!m) {
+      m = new Map();
+      procUndo.set(el, m);
+    }
+    if (!m.has(key)) m.set(key, fn);
+  }
+
+  function restoreProcedural() {
+    if (procTimer) {
+      clearTimeout(procTimer);
+      procTimer = 0;
+    }
+    if (procObserver) {
+      try { procObserver.disconnect(); } catch (_) {}
+      procObserver = null;
+    }
+    for (const m of procUndo.values()) {
+      for (const fn of m.values()) {
+        try { fn(); } catch (_) {}
+      }
+    }
+    procUndo.clear();
+    procRules = [];
+  }
+
+  // Content-owned <style> nodes: engine selectors, cached fast-path selectors
+  // and picker userHide. Shared helper so the cosmetic toggle can create,
+  // replace and remove them (no scripting.insertCSS left in the page).
+  function setStyleNode(attr, selectors) {
+    try {
+      const good = (Array.isArray(selectors) ? selectors : []).filter(
+        (x) => typeof x === 'string' && x && (!window.ProcLib || window.ProcLib.isSafeSelector(x))
+      );
+      let st = document.querySelector('style[' + attr + ']');
+      if (!good.length) {
+        if (st) st.remove();
+        return;
+      }
+      if (!st) {
+        st = document.createElement('style');
+        st.setAttribute(attr, '1');
+        const put = () => {
+          const root = document.documentElement;
+          if (!root) return false;
+          (document.head || root).appendChild(st);
+          return true;
+        };
+        if (!put()) {
+          const obs = new MutationObserver(() => {
+            if (put()) obs.disconnect();
+          });
+          obs.observe(document, { childList: true, subtree: false });
+        }
+      }
+      st.textContent = good.map((x) => x + ' { display: none !important; }').join('\n');
+    } catch (_) {}
+  }
 
   // Defer non-essential main-thread work (collect() over the DOM, the
   // generic class/id ask) off the first-paint path: the cached site selectors
@@ -127,17 +196,38 @@
   function applyAction(el, action) {
     if (!el || !el.style) return;
     if (action.type === 'hide') {
+      const prev = el.style.getPropertyValue('display');
+      const prio = el.style.getPropertyPriority('display');
+      rememberUndo(el, 'display', () => {
+        if (prev) el.style.setProperty('display', prev, prio);
+        else el.style.removeProperty('display');
+      });
       el.style.setProperty('display', 'none', 'important');
     } else if (action.type === 'style') {
-      for (const [prop, value] of action.decls) el.style.setProperty(prop, value, 'important');
+      for (const [prop, value] of action.decls) {
+        const prev = el.style.getPropertyValue(prop);
+        const prio = el.style.getPropertyPriority(prop);
+        rememberUndo(el, 'style:' + prop, () => {
+          if (prev) el.style.setProperty(prop, prev, prio);
+          else el.style.removeProperty(prop);
+        });
+        el.style.setProperty(prop, value, 'important');
+      }
     } else if (action.type === 'remove-attr') {
-      try {
-        el.removeAttribute(action.arg);
-      } catch (_) {}
+      if (el.hasAttribute(action.arg)) {
+        const old = el.getAttribute(action.arg);
+        rememberUndo(el, 'attr:' + action.arg, () => {
+          try { el.setAttribute(action.arg, old); } catch (_) {}
+        });
+        try { el.removeAttribute(action.arg); } catch (_) {}
+      }
     } else if (action.type === 'remove-class') {
-      try {
-        el.classList.remove(action.arg);
-      } catch (_) {}
+      if (el.classList.contains(action.arg)) {
+        rememberUndo(el, 'class:' + action.arg, () => {
+          try { el.classList.add(action.arg); } catch (_) {}
+        });
+        try { el.classList.remove(action.arg); } catch (_) {}
+      }
     }
   }
 
@@ -208,9 +298,14 @@
 
   function setProcedural(rawRules) {
     if (!window.ProcLib) return 0;
-    procRules = window.ProcLib.compileRules(rawRules);
+    const next = window.ProcLib.compileRules(rawRules);
+    if (!next.length) {
+      restoreProcedural();
+      return 0;
+    }
+    procRules = next;
     scheduleProcedural();
-    if (!procObserver && procRules.length) {
+    if (!procObserver) {
       try {
         procObserver = new MutationObserver(() => scheduleProcedural());
         procObserver.observe(document.documentElement || document, {
@@ -291,18 +386,39 @@
   function applyUserHide() {
     try {
       if (!chrome.storage || !chrome.storage.local) return;
-      chrome.storage.local.get(['userHide', 'userHideTempV1'], (s) => {
+      chrome.storage.local.get(['userHide', 'userHideTempV1', 'cosmeticEnabled'], (s) => {
         try {
           void chrome.runtime.lastError;
+          if (s && s.cosmeticEnabled === false) {
+            renderUserHide(null, null);
+            return;
+          }
           renderUserHide(s && s.userHide, s && s.userHideTempV1);
         } catch (_) {}
       });
     } catch (_) {}
   }
+  function onCosmeticEnabled(enabled) {
+    if (!enabled) {
+      stopRetries();
+      setStyleNode('data-abrs-engine', []);
+      setStyleNode('data-abrs-cache', []);
+      setStyleNode('data-abrs-userhide', []);
+      setProcedural([]);
+      return;
+    }
+    appliedOnce = false;
+    retryLeft = MAX_RETRIES;
+    stopRetries();
+    applyUserHide();
+    applyCachedSelectors();
+    ask(true);
+  }
   try {
     if (chrome.storage && chrome.storage.onChanged) {
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== 'local') return;
+        if (changes.cosmeticEnabled) onCosmeticEnabled(changes.cosmeticEnabled.newValue !== false);
         if (changes.userHide || changes.userHideTempV1) applyUserHide();
       });
     }
@@ -321,32 +437,17 @@
     try {
       if (!chrome.storage || !chrome.storage.local) return;
       const key = 'cosmeticCacheV1:' + location.hostname;
-      chrome.storage.local.get(key, (s) => {
+      chrome.storage.local.get([key, 'cosmeticEnabled'], (s) => {
         try {
           void chrome.runtime.lastError;
+          if (s && s.cosmeticEnabled === false) {
+            setStyleNode('data-abrs-cache', []);
+            return;
+          }
           const entry = s && s[key];
           if (!entry || typeof entry !== 'object') return;
-          const list = Array.isArray(entry.selectors) ? entry.selectors : [];
-          const lib = window.ProcLib;
-          const good = list.filter((x) => typeof x === 'string' && x && (!lib || lib.isSafeSelector(x)));
-          if (good.length) {
-            const st = document.createElement('style');
-            st.setAttribute('data-abrs-cache', '1');
-            st.textContent = good.map((x) => x + ' { display: none !important; }').join('\n');
-            const put = () => {
-              const root = document.documentElement;
-              if (!root) return false;
-              (document.head || root).appendChild(st);
-              return true;
-            };
-            if (!put()) {
-              const obs = new MutationObserver(() => {
-                if (put()) obs.disconnect();
-              });
-              obs.observe(document, { childList: true, subtree: false });
-            }
-          }
-          if (Array.isArray(entry.procedural) && entry.procedural.length && lib) {
+          setStyleNode('data-abrs-cache', Array.isArray(entry.selectors) ? entry.selectors : []);
+          if (Array.isArray(entry.procedural) && entry.procedural.length) {
             setProcedural(entry.procedural);
           }
         } catch (_) {}
