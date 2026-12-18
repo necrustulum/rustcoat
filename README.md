@@ -21,6 +21,28 @@
 
 **RustCoat** — MV3-расширение, которое блокирует рекламу и трекеры в Chromium-браузерах и скрывает рекламные элементы на страницах. Название **Oxid** носит wasm-движок (`engine/`): обёртка над крейтом Brave [`adblock`](https://crates.io/crates/adblock) 0.13.7 (MPL-2.0).
 
+## Скриншоты
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/hero-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshots/hero-light.png">
+    <img src="docs/assets/screenshots/hero-light.png" alt="Скриншот: страница Яндекс Погоды с открытым попапом RustCoat — статус «Активен», тумблеры защиты, 313 149 правил DNR">
+  </picture>
+  <br>
+  <sub>Попап RustCoat на Яндекс Погоде: защита активна, 313 149 правил DNR, скрытые элементы для yandex.ru</sub>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/panels-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshots/panels-light.png">
+    <img src="docs/assets/screenshots/panels-light.png" width="880" alt="Скриншот: попап RustCoat и панель пикера «Скрыть элемент» с кнопками «Скрыть навсегда» и «Скрыть на 1 час»">
+  </picture>
+  <br>
+  <sub>Попап и пикер элемента: «Скрыть навсегда» / «Скрыть на 1 час» и правила сайта</sub>
+</p>
+
 ## Возможности
 
 - **Сетевая блокировка** — 13 статических DNR-рулсетов (`extension/rules/dnr-0..12.json`), 313 149 правил: EasyList, EasyPrivacy, uBlock Origin / uAssets (Ads, Badware, Privacy, Quick fixes, Unbreak), AdGuard Russian, HaGeZi (LIGHT и TIF mini), Peter Lowe's, Spam404, NoCoin. Плюс live-слой dynamic DNR (uBlock Badware/Privacy, NoCoin) с обновлением по TTL.
