@@ -293,7 +293,12 @@
 
   function scheduleProcedural() {
     if (procTimer) return;
-    procTimer = setTimeout(runProcedural, 250);
+    // Run on the next task, not after 250ms: Yandex Images inserts a skeleton
+    // ad card and replaces it with the real creative within ~250ms. A delayed
+    // run misses the skeleton selector (:has(...Wrapper_skeleton)) and the card
+    // becomes visible. applyAction sets inline display:none, which then stays
+    // on the element after the skeleton is gone.
+    procTimer = setTimeout(runProcedural, 0);
   }
 
   function setProcedural(rawRules) {
