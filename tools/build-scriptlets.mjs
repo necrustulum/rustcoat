@@ -12,16 +12,14 @@ import { parseScriptletRules } from '../extension/scriptlets.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+// Only anti-adblock scriptlets are bundled statically (injected at
+// document_start into every frame): they must beat page scripts (Yandex
+// Images Direct json-prune). Bundling every list's ~7.8k scriptlets here
+// meant parsing a ~1.7 MB JS file on every page/frame and duplicated the
+// runtime SW injection, visibly loading the CPU. All other scriptlets are
+// still dispatched per-navigation by sw.js selectScriptlets() for the
+// matching host only.
 export const DEFAULT_LIST_URLS = [
-  'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt',
-  'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt',
-  'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt',
-  'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt',
-  'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt',
-  'https://filters.adtidy.org/extension/ublock/filters/1.txt',
-  'https://filters.adtidy.org/extension/ublock/filters/2.txt',
-  'https://filters.adtidy.org/extension/ublock/filters/11.txt',
-  'https://filters.adtidy.org/extension/ublock/filters/19.txt',
   'https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/AnnoyancesFilter/Popups/sections/antiadblock.txt',
 ];
 
